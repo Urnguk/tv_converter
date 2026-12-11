@@ -14,6 +14,8 @@ permissions:
   contents: read
 jobs:
   build:
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +47,7 @@ jobs:
         run: |
           python -c "import os; from tv_converter import __version__; assert os.environ['RELEASE_TAG'] == 'v' + __version__"
       - name: Install Mac media tools
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: |
           brew install ffmpeg mkvtoolnix
           mkdir -p vendor
@@ -57,6 +59,26 @@ jobs:
           for formula in ffmpeg mkvtoolnix; do
             brew info --json=v2 "$formula" > "vendor/licenses/$formula-homebrew.json"
           done
+      - name: Install prebuilt Intel Mac media tools
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: |
+          mkdir -p vendor/licenses "$RUNNER_TEMP/media-downloads"
+          for tool in ffmpeg ffprobe; do
+            curl --fail --location --retry 3 "https://evermeet.cx/ffmpeg/$tool-9.1.zip" -o "$RUNNER_TEMP/media-downloads/$tool.zip"
+            unzip -q "$RUNNER_TEMP/media-downloads/$tool.zip" -d vendor
+            chmod +x "vendor/$tool"
+          done
+          dmg=MKVToolNix-104.0-1-x86_64.dmg
+          curl --fail --location --retry 3 "https://mkvtoolnix.download/macos/releases/104.0/$dmg" -o "$RUNNER_TEMP/media-downloads/$dmg"
+          curl --fail --location --retry 3 "https://mkvtoolnix.download/macos/releases/104.0/$dmg.sha256" -o "$RUNNER_TEMP/media-downloads/$dmg.sha256"
+          (cd "$RUNNER_TEMP/media-downloads" && shasum -a 256 -c "$dmg.sha256")
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mkv-mount" "$RUNNER_TEMP/media-downloads/$dmg"
+          mkvmerge=$(find "$RUNNER_TEMP/mkv-mount" -type f -name mkvmerge -print -quit)
+          test -n "$mkvmerge"
+          ln -s "$mkvmerge" vendor/mkvmerge
+          echo "MKVMERGE_SOURCE=$mkvmerge" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 https://evermeet.cx/ffmpeg/ -o vendor/licenses/ffmpeg-build.html
+          curl --fail --location --retry 3 https://mkvtoolnix.download/downloads.html -o vendor/licenses/mkvtoolnix-downloads.html
       - name: Install Windows media tools
         if: runner.os == 'Windows'
         shell: pwsh
@@ -75,7 +97,10 @@ jobs:
       - name: Test real AVI and MKV conversions
         run: python -m unittest discover -s tests -v
       - name: Build Mac app
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && runner.arch == 'ARM64'
+        run: python packaging/build.py --tools vendor --macos-min-version 26.0 --dist dist --work build
+      - name: Build Intel Mac app
+        if: runner.os == 'macOS' && runner.arch == 'X64'
         run: python packaging/build.py --tools vendor --macos-min-version 26.0 --dist dist --work build
       - name: Build Windows and Linux apps
         if: runner.os != 'macOS'
@@ -111,19 +136,9 @@ jobs:
           name: ${{ matrix.platform }}
           path: release-assets/*
           if-no-files-found: error
-  release:
-    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
-      - name: Publish tested builds
+      - name: Publish tested package
+        if: startsWith(github.ref, 'refs/tags/') || inputs.publish
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
@@ -133,7 +148,7 @@ jobs:
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --clobber
-            gh release edit "$RELEASE_TAG" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Packages for Mac, Windows and Linux."
+            gh release edit "$RELEASE_TAG" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Download the package for your platform below."
           else
-            gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "TV Converter ${RELEASE_TAG#v}" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Packages for Mac, Windows and Linux."
+            gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "TV Converter ${RELEASE_TAG#v}" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Download the package for your platform below."
           fi

@@ -40,7 +40,7 @@ if a.tools:
         if file.is_file():
             dest=Path('vendor')/file.relative_to(folder).parent
             kind='--add-binary' if file.suffix.lower() in ('.exe','.dll','.dylib') or file.name in ('ffmpeg','ffprobe','mkvmerge') else '--add-data'
-            args += [kind,str(file)+os.pathsep+str(dest)]
+            args += [kind,str(file.resolve())+os.pathsep+str(dest)]
 else:
     if os.name=='nt':raise SystemExit('Windows builds require --tools with the full private tool folder.')
     for name in ('ffmpeg','ffprobe','mkvmerge'):

@@ -19,6 +19,8 @@ jobs:
             platform: macos-x86_64
           - runner: windows-latest
             platform: windows-x86_64
+          - runner: ubuntu-22.04
+            platform: linux-x86_64
     runs-on: ${{ matrix.runner }}
     env:
       QT_QPA_PLATFORM: offscreen
@@ -53,13 +55,24 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./packaging/stage_windows_tools.ps1 -Destination vendor
+      - name: Install Linux media tools and Qt dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg mkvtoolnix libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
+          mkdir -p vendor/licenses
+          cp /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/mkvmerge vendor/
+          for package in ffmpeg mkvtoolnix; do
+            cp -R "/usr/share/doc/$package" "vendor/licenses/$package"
+            dpkg-query -W "$package" >> vendor/licenses/packages.txt
+          done
       - name: Test real AVI and MKV conversions
         run: python -m unittest discover -s tests -v
       - name: Build Mac app
         if: runner.os == 'macOS'
         run: python packaging/build.py --tools vendor --macos-min-version 15.0 --dist dist --work build
-      - name: Build Windows app
-        if: runner.os == 'Windows'
+      - name: Build Windows and Linux apps
+        if: runner.os != 'macOS'
         run: python packaging/build.py --tools vendor --dist dist --work build
       - name: Test packaged Mac app
         if: runner.os == 'macOS'
@@ -77,6 +90,12 @@ jobs:
             $p = Start-Process -FilePath "dist/tv_converter_$version/tv_converter_$version.exe" -ArgumentList $check -Wait -PassThru
             if ($p.ExitCode -ne 0) { throw "Packaged test failed: $check" }
           }
+      - name: Test packaged Linux app
+        if: runner.os == 'Linux'
+        run: |
+          version=$(python -c 'from tv_converter import __version__; print(__version__)')
+          "dist/tv_converter_$version/tv_converter_$version" --self-test-tools
+          "dist/tv_converter_$version/tv_converter_$version" --self-test-gui
       - name: Package native app
         run: python packaging/package_release.py --dist dist --output release-assets --platform ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4

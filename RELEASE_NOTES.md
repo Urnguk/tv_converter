@@ -4,8 +4,8 @@
 - Audio output choices: AC-3, AAC, E-AC-3 or Copy original audio.
 - Bitrate selection and preserve/stereo/up-to-5.1 channel controls.
 - Collision-safe filenames for mixed AVI/MKV batches.
-- GitHub releases link inside the app; updates are downloaded and installed manually.
-- Shared Mac/Windows code and automated native release builds.
+- Automatic stable-release checks and a Check for updates button, offering the correct platform download. Installation remains manual.
+- Shared Mac/Windows/Linux code and automated native release builds.
 - Expanded conversion tests, including unchanged compressed streams in Copy mode.
 
 Video is copied without re-encoding. TV codec support still determines playback compatibility.

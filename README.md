@@ -13,10 +13,17 @@ Open the latest release and choose the ZIP for your computer:
 | `macos-arm64.zip` | Mac with an Apple Silicon chip (M1, M2, M3, etc.) |
 | `macos-x86_64.zip` | Intel Mac |
 | `windows-x86_64.zip` | Windows PC with an Intel or AMD 64-bit processor |
+| `linux-x86_64.tar.gz` | Linux PC with an Intel or AMD 64-bit processor |
 
 **Mac:** Unzip the download, then drag `tv_converter_1.3.app` into **Applications**. Open it from there. To see which chip your Mac has, open **Apple menu → About This Mac**. GitHub-built Mac releases target macOS 15 or later; locally built copies can have a higher minimum depending on their bundled tools.
 
 **Windows:** Unzip the download into a folder of your choice and open `tv_converter_1.3.exe` inside it. Keep the **entire extracted folder**, including `_internal`—the EXE is not a standalone file. You can make a shortcut to the EXE. The build targets 64-bit Windows 10/11; it is not a Windows ARM native build.
+
+**Linux:** Extract the tarball and run `tv_converter_1.3/tv_converter_1.3`. Keep the entire folder, including `_internal`. Builds target a desktop Linux distribution with glibc 2.35 or later (Ubuntu 22.04+). ARM Linux is not included. Some minimal installations need Qt's system graphics libraries:
+
+```sh
+sudo apt install libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
+```
 
 Python, Qt and the media-processing tools are included in packaged downloads. You do not need to install them separately.
 
@@ -58,9 +65,11 @@ Selected subtitles, chapters and attachments such as fonts and cover art are ret
 
 ## Updates
 
-The **Updates on GitHub** button opens the latest release in your browser. Compare its version with the title of your app and download the appropriate package if there is a newer one. Close the old version before replacing it.
+The app checks GitHub for a newer stable release shortly after launch. A failed background check is ignored so an offline connection does not prevent conversion. You can also use **Check for updates**.
 
-Updates are **manual**: the app does not download, install or replace itself in the background. Version 1.3 uses the same source code on Mac and Windows, with a separate native package for each system.
+When a newer version is available, the app offers the download for your OS and architecture. Unrecognized platforms open the release page instead. Download the package in your browser, close the old app and replace it with the new one.
+
+**Installation is manual:** the app does not download, run or replace executables in the background. Update checks use the public GitHub release API; your media files and paths are not uploaded. The same source and version are used on Mac, Windows and Linux, with separate native packages.
 
 ## Troubleshooting
 
@@ -99,7 +108,7 @@ Set `TV_CONVERTER_TOOLS` to enable integration tests as well. These create real 
 
 ## Builds and releases
 
-GitHub Actions tests and builds on pushes to `main` and on pull requests. It builds Apple Silicon Mac, Intel Mac and Windows x64 packages and tests their bundled tools and GUI initialization.
+GitHub Actions tests and builds on pushes to `main` and on pull requests. It builds Apple Silicon Mac, Intel Mac, Windows x64 and Linux x64 packages and tests their bundled tools and GUI initialization.
 
 To publish a version:
 

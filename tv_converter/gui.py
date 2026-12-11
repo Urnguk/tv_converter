@@ -6,7 +6,7 @@ import json
 import os
 import sys
 import threading
-from PySide6.QtCore import QObject, QThread, Signal, Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, QThread, Signal, Slot, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QFileDialog, QListWidget, QListWidgetItem, QCheckBox,
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
 from .core import (Tools, Runner, Cancelled, ConversionError, probe, default_output,
     simple_selection, advanced_selection, make_plans, convert, Selection, LANGUAGES, AudioOptions, AUDIO_BITRATES, SUPPORTED_INPUTS)
 from . import __version__
-from .updates import LATEST_RELEASE_URL
+from .updates import LATEST_RELEASE_URL, check_for_update
 
 class Worker(QObject):
     progress = Signal(int, str)
@@ -45,6 +45,9 @@ class MainWindow(QMainWindow):
         self.thread = None
         self.worker = None
         self.cancel_event = None
+        self.update_thread = None
+        self.update_worker = None
+        self.available_update = None
         self.loading = False
         self.closing = False
         self.logs = []
@@ -148,8 +151,9 @@ class MainWindow(QMainWindow):
         self.progress.setFormat('%p%'); layout.addWidget(self.progress)
         actions = QHBoxLayout()
         details = QPushButton('Details'); details.clicked.connect(self.show_details); actions.addWidget(details)
-        updates = QPushButton('Updates on GitHub')
-        updates.clicked.connect(self.open_releases); actions.addWidget(updates)
+        self.update_button = QPushButton('Check for updates')
+        self.update_button.clicked.connect(lambda:self.check_updates())
+        actions.addWidget(self.update_button)
         self.open_output = QPushButton('Open output folder')
         self.open_output.clicked.connect(lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(self.output.text())))
         actions.addWidget(self.open_output); actions.addStretch()
@@ -158,6 +162,71 @@ class MainWindow(QMainWindow):
         self.start = QPushButton('Convert'); self.start.setDefault(True); self.start.setEnabled(False)
         self.start.clicked.connect(self.start_conversion); actions.addWidget(self.start)
         layout.addLayout(actions)
+
+    def check_updates(self, silent=False):
+        if self.update_thread is not None or self.closing:
+            return
+        if self.available_update and not silent:
+            self.show_update(self.available_update)
+            return
+        self.update_silent = silent
+        self.update_button.setEnabled(False)
+        self.update_thread = QThread(self)
+        self.update_worker = Worker(lambda cancel, emit:check_for_update(__version__), threading.Event())
+        self.update_worker.moveToThread(self.update_thread)
+        self.update_thread.started.connect(self.update_worker.run)
+        self.update_worker.result.connect(self.update_result)
+        self.update_worker.error.connect(self.update_error)
+        self.update_worker.finished.connect(self.update_thread.quit)
+        self.update_worker.finished.connect(self.update_worker.deleteLater)
+        self.update_thread.finished.connect(self.update_finished)
+        self.update_thread.finished.connect(self.update_thread.deleteLater)
+        self.update_thread.start()
+
+    @Slot(object)
+    def update_result(self, update):
+        self.update_checked(update, self.update_silent)
+
+    @Slot(str)
+    def update_error(self, text):
+        self.update_failed(text, self.update_silent)
+
+    def update_checked(self, update, silent):
+        if self.closing:
+            return
+        self.available_update = update
+        if update:
+            self.update_button.setText(f'Update {update.version} available')
+            if not silent:
+                self.show_update(update)
+        elif not silent:
+            QMessageBox.information(self, 'Updates',
+                f'You are running {__version__}. No newer published release was found.')
+
+    def show_update(self, update):
+        destination = ('the download for this computer' if update.asset_name else 'the release page')
+        answer = QMessageBox.question(self, 'TV Converter update',
+            f'Version {update.version} is available. You have {__version__}.\n\n'
+            f'Open {destination} in your browser? Installation is manual.',
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer == QMessageBox.StandardButton.Yes:
+            if not QDesktopServices.openUrl(QUrl(update.url)):
+                QMessageBox.information(self, 'Download update', update.url)
+
+    def update_failed(self, text, silent):
+        if not silent and not self.closing:
+            QMessageBox.information(self, 'Updates unavailable',
+                'Could not check GitHub for updates. Try again later, or visit:\n' +
+                LATEST_RELEASE_URL + '\n\n' + text[:200])
+
+    @Slot()
+    def update_finished(self):
+        self.update_thread = None
+        self.update_worker = None
+        self.update_button.setEnabled(True)
+        if self.closing:
+            self.close()
 
     def open_releases(self):
         if not QDesktopServices.openUrl(QUrl(LATEST_RELEASE_URL)):
@@ -462,6 +531,8 @@ class MainWindow(QMainWindow):
     def closeEvent(self,event):
         if self.thread is not None:
             self.closing=True;self.request_cancel();event.ignore()
+        elif self.update_thread is not None:
+            self.closing=True;event.ignore()
         else:event.accept()
 
 
@@ -489,4 +560,5 @@ def main():
         window.close()
         return 0
     window.show()
+    QTimer.singleShot(2000, lambda:window.check_updates(silent=True))
     return app.exec()

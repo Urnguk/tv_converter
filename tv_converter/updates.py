@@ -19,6 +19,8 @@ class Update:
     version: str
     url: str
     asset_name: str | None = None
+    size: int | None = None
+    sha256: str | None = None
 
 
 def version_number(value):
@@ -56,7 +58,10 @@ def select_update(release, current_version, system=None, machine=None):
             parsed = urlparse(url)
             if (parsed.scheme == 'https' and parsed.netloc == 'github.com' and
                 parsed.path.startswith(f'/Urnguk/tv_converter/releases/download/{quote(tag, safe="")}/')):
-                return Update(version, url, expected)
+                digest = asset.get('digest') or ''
+                sha256 = digest[7:] if re.fullmatch(r'sha256:[0-9a-f]{64}', digest) else None
+                size = asset.get('size')
+                return Update(version, url, expected, size if isinstance(size,int) else None, sha256)
     return Update(version, REPOSITORY_URL + '/releases/tag/' + quote(tag, safe=''))
 
 

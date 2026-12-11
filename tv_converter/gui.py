@@ -16,6 +16,7 @@ from .core import (Tools, Runner, Cancelled, ConversionError, probe, default_out
     simple_selection, advanced_selection, make_plans, convert, Selection, LANGUAGES, AudioOptions, AUDIO_BITRATES, SUPPORTED_INPUTS)
 from . import __version__
 from .updates import LATEST_RELEASE_URL, check_for_update
+from .self_update import prepare_update, spawn_helper, report_ready, cleanup_update
 
 class Worker(QObject):
     progress = Signal(int, str)
@@ -48,6 +49,7 @@ class MainWindow(QMainWindow):
         self.update_thread = None
         self.update_worker = None
         self.available_update = None
+        self.pending_install = None
         self.loading = False
         self.closing = False
         self.logs = []
@@ -204,15 +206,42 @@ class MainWindow(QMainWindow):
                 f'You are running {__version__}. No newer published release was found.')
 
     def show_update(self, update):
-        destination = ('the download for this computer' if update.asset_name else 'the release page')
-        answer = QMessageBox.question(self, 'TV Converter update',
-            f'Version {update.version} is available. You have {__version__}.\n\n'
-            f'Open {destination} in your browser? Installation is manual.',
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if answer == QMessageBox.StandardButton.Yes:
-            if not QDesktopServices.openUrl(QUrl(update.url)):
-                QMessageBox.information(self, 'Download update', update.url)
+        if self.thread is not None:
+            QMessageBox.information(self, 'Update available',
+                                    'Finish or cancel the current task before installing the update.')
+            return
+        if not getattr(sys, 'frozen', False):
+            QMessageBox.information(self, 'Source checkout',
+                                    'Update this source checkout with Git. Packaged apps update themselves.')
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle('TV Converter update')
+        dialog.setText(f'Version {update.version} is available. You have {__version__}.')
+        dialog.setInformativeText('The app will download the update, install it, and restart.')
+        install = dialog.addButton('Install and restart', QMessageBox.ButtonRole.AcceptRole)
+        dialog.addButton(QMessageBox.StandardButton.Cancel)
+        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        dialog.exec()
+        if dialog.clickedButton() == install:
+            self.launch(lambda cancel, emit:prepare_update(update, cancel,
+                lambda f,t:emit(int(f*1000),t)), self.update_prepared)
+
+    @Slot(object)
+    def update_prepared(self, plan_path):
+        self.pending_install = plan_path
+        self.status.setText('Installing update and restarting…')
+
+    def install_when_idle(self):
+        if self.thread is not None or self.update_thread is not None:
+            QTimer.singleShot(50, self.install_when_idle)
+            return
+        try:
+            spawn_helper(self.pending_install)
+        except Exception as exc:
+            self.pending_install = None
+            QMessageBox.warning(self, 'Could not start updater', str(exc))
+            return
+        QApplication.instance().quit()
 
     def update_failed(self, text, silent):
         if not silent and not self.closing:
@@ -432,6 +461,9 @@ class MainWindow(QMainWindow):
         self.controls.setEnabled(True); self.cancel.setEnabled(False)
         self.queue.setEnabled(True); self.select_all.setEnabled(True); self.clear_all.setEnabled(True)
         self.refresh_episode_selection()
+        if self.pending_install:
+            self.install_when_idle()
+            return
         if self.closing:
             self.close()
 
@@ -551,14 +583,23 @@ def main():
             runner.run([value,'--version' if name=='mkvmerge' else '-version'])
         return 0
     window=MainWindow(tools)
-    if '--self-test-gui' in sys.argv:
+    if '--self-test-gui' in sys.argv or '--self-test-update-health' in sys.argv:
         assert window.audio_format.count() == 4
         assert window.audio_options().codec == 'ac3'
         window.audio_format.setCurrentIndex(3)
         assert not window.audio_bitrate.isEnabled()
         assert not window.audio_channels.isEnabled()
         window.close()
+        if '--self-test-update-health' in sys.argv:
+            report_ready(sys.argv[sys.argv.index('--self-test-update-health')+1])
         return 0
     window.show()
+    if '--update-failed' in sys.argv:
+        QTimer.singleShot(500, lambda:QMessageBox.warning(window, 'Update not installed',
+            'The update could not be installed or failed to start. Your previous version was kept.'))
+    if '--updated-from' in sys.argv:
+        plan_path = sys.argv[sys.argv.index('--updated-from')+1]
+        QTimer.singleShot(1000, lambda:report_ready(plan_path))
+        QTimer.singleShot(10000, lambda:cleanup_update(plan_path))
     QTimer.singleShot(2000, lambda:window.check_updates(silent=True))
     return app.exec()

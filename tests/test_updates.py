@@ -42,6 +42,12 @@ class UpdateTests(TestCase):
             update=select_update(r,'1.3','Darwin','arm64')
             self.assertIsNone(update.asset_name)
 
+    def test_github_size_and_sha256_are_retained(self):
+        r=release();r['assets'][0].update(size=100,digest='sha256:'+'a'*64)
+        update=select_update(r,'1.3','Darwin','arm64')
+        self.assertEqual(update.size,100)
+        self.assertEqual(update.sha256,'a'*64)
+
     def test_draft_prerelease_and_invalid_tags_are_ignored(self):
         for r in [dict(release(),draft=True),dict(release(),prerelease=True),
                   release('1.4-beta'),release('../other')]:

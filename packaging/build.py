@@ -6,12 +6,11 @@ import plistlib
 import shutil
 import subprocess
 import sys
-import zipfile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tv_converter import __version__
-NAME=f'tv_converter_{__version__}'
+NAME='TVConverter'
 parser=argparse.ArgumentParser()
 parser.add_argument('--macos-min-version',default='26.0',help='Minimum macOS supported by the bundled media tools')
 parser.add_argument('--tools',type=Path,help='Directory containing private ffmpeg, ffprobe, mkvmerge and dependencies')
@@ -60,8 +59,7 @@ for name in ('ffmpeg','ffprobe','mkvmerge'):
 version_file = a.work.resolve()/'BUILD_INFO.txt'
 version_file.write_text('\n'.join(version_info),encoding='utf-8')
 args += ['--add-data',str(version_file)+os.pathsep+'.']
-notices=ROOT/'THIRD_PARTY.md'
-args+=['--add-data',str(notices)+os.pathsep+'.',str(ROOT/'main.py')]
+args += [str(ROOT/'main.py')]
 os.environ.setdefault('PYINSTALLER_CONFIG_DIR',str(a.work.resolve()/'pyinstaller-config'))
 subprocess.run(args,cwd=ROOT,check=True)
 if sys.platform=='darwin':
@@ -72,11 +70,6 @@ if sys.platform=='darwin':
                     CFBundleDisplayName=f'TV Converter {__version__}',
                     LSMinimumSystemVersion=a.macos_min_version)
     info.write_bytes(plistlib.dumps(metadata))
-    # Keep recoverable source and build instructions inside each Mac app.
-    with zipfile.ZipFile(bundle/'Contents/Resources/Development-source.zip','w',zipfile.ZIP_DEFLATED) as z:
-        for path in ROOT.rglob('*'):
-            if path.is_file() and not any(part in ('.git','__pycache__','.venv','.build-venv','build','dist','vendor','release-assets') for part in path.relative_to(ROOT).parts):
-                z.write(path,path.relative_to(ROOT))
     subprocess.run(['codesign','--force','--deep','--sign','-',str(bundle)],check=True)
     subprocess.run(['codesign','--verify','--deep','--strict',str(bundle)],check=True)
 print('Built in',a.dist.resolve())

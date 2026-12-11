@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Native tool staging and release output
+vendor/
+release-assets/
+.build-venv/

@@ -1,0 +1,103 @@
+name: Test and build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: macos-arm64
+          - runner: macos-15-intel
+            platform: macos-x86_64
+          - runner: windows-latest
+            platform: windows-x86_64
+    runs-on: ${{ matrix.runner }}
+    env:
+      QT_QPA_PLATFORM: offscreen
+      TV_CONVERTER_TOOLS: ${{ github.workspace }}/vendor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-build.txt
+      - name: Verify release tag matches the app
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python -c "import os; from tv_converter import __version__; assert os.environ['RELEASE_TAG'] == 'v' + __version__"
+      - name: Install Mac media tools
+        if: runner.os == 'macOS'
+        run: |
+          brew install ffmpeg mkvtoolnix
+          mkdir -p vendor
+          cp "$(command -v ffmpeg)" "$(command -v ffprobe)" "$(command -v mkvmerge)" vendor/
+          mkdir -p vendor/licenses
+          cp -R "$(brew --prefix ffmpeg)/.bottle" vendor/licenses/ffmpeg-bottle || true
+          cp -R "$(brew --prefix mkvtoolnix)/share/doc" vendor/licenses/mkvtoolnix-docs || true
+          for formula in ffmpeg mkvtoolnix; do
+            brew info --json=v2 "$formula" > "vendor/licenses/$formula-homebrew.json"
+          done
+      - name: Install Windows media tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/stage_windows_tools.ps1 -Destination vendor
+      - name: Test real AVI and MKV conversions
+        run: python -m unittest discover -s tests -v
+      - name: Build Mac app
+        if: runner.os == 'macOS'
+        run: python packaging/build.py --tools vendor --macos-min-version 15.0 --dist dist --work build
+      - name: Build Windows app
+        if: runner.os == 'Windows'
+        run: python packaging/build.py --tools vendor --dist dist --work build
+      - name: Test packaged Mac app
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          version=$(python -c 'from tv_converter import __version__; print(__version__)')
+          "dist/tv_converter_$version.app/Contents/MacOS/tv_converter_$version" --self-test-tools
+          "dist/tv_converter_$version.app/Contents/MacOS/tv_converter_$version" --self-test-gui
+      - name: Test packaged Windows app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = python -c 'from tv_converter import __version__; print(__version__)'
+          foreach ($check in @('--self-test-tools','--self-test-gui')) {
+            $p = Start-Process -FilePath "dist/tv_converter_$version/tv_converter_$version.exe" -ArgumentList $check -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Packaged test failed: $check" }
+          }
+      - name: Package native app
+        run: python packaging/package_release.py --dist dist --output release-assets --platform ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}
+          path: release-assets/*
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish tested builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "TV Converter ${RELEASE_TAG#v}" --notes-file RELEASE_NOTES.md

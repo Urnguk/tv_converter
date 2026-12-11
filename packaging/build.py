@@ -1,0 +1,82 @@
+"""Build on the target OS. All media tools are private in packaged apps."""
+from pathlib import Path
+import argparse
+import os
+import plistlib
+import shutil
+import subprocess
+import sys
+import zipfile
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from tv_converter import __version__
+NAME=f'tv_converter_{__version__}'
+parser=argparse.ArgumentParser()
+parser.add_argument('--macos-min-version',default='26.0',help='Minimum macOS supported by the bundled media tools')
+parser.add_argument('--tools',type=Path,help='Directory containing private ffmpeg, ffprobe, mkvmerge and dependencies')
+parser.add_argument('--ffmpeg',type=Path)
+parser.add_argument('--ffprobe',type=Path)
+parser.add_argument('--mkvmerge',type=Path)
+parser.add_argument('--dist',type=Path,default=ROOT.parent/'releases')
+parser.add_argument('--work',type=Path,default=ROOT/'build')
+a=parser.parse_args()
+a.work.mkdir(parents=True,exist_ok=True)
+args=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--name',NAME,
+      '--distpath',str(a.dist.resolve()),'--workpath',str(a.work.resolve()/'cache'),
+      '--specpath',str(a.work.resolve()),'--paths',str(ROOT),
+      '--osx-bundle-identifier','local.tvconverter.desktop']
+if os.name=='nt':
+    args+=['--version-file',str(ROOT/'packaging'/'version_windows.txt')]
+if sys.platform=='darwin':
+    args+=['--target-architecture','arm64' if os.uname().machine=='arm64' else 'x86_64']
+icon=ROOT/'packaging'/'tv_converter.icns'
+if sys.platform=='darwin' and icon.exists():args+=['--icon',str(icon)]
+suffix='.exe' if os.name=='nt' else ''
+if a.tools:
+    folder=a.tools.resolve()
+    for name in ('ffmpeg','ffprobe','mkvmerge'):
+        if not (folder/(name+suffix)).is_file():raise SystemExit(f'Missing {name+suffix} in {folder}')
+    for file in folder.rglob('*'):
+        if file.is_file():
+            dest=Path('vendor')/file.relative_to(folder).parent
+            kind='--add-binary' if file.suffix.lower() in ('.exe','.dll','.dylib') or file.name in ('ffmpeg','ffprobe','mkvmerge') else '--add-data'
+            args += [kind,str(file)+os.pathsep+str(dest)]
+else:
+    if os.name=='nt':raise SystemExit('Windows builds require --tools with the full private tool folder.')
+    for name in ('ffmpeg','ffprobe','mkvmerge'):
+        file=getattr(a,name)
+        if not file or not file.is_file():raise SystemExit(f'Provide --{name} with its executable path.')
+        args += ['--add-binary',str(file.resolve())+os.pathsep+'vendor']
+# Record the actual versions in this build, not assumptions from another OS.
+import importlib.metadata
+version_info = [f'TV Converter {__version__}', f'Python {sys.version}',
+                f'PySide6-Essentials {importlib.metadata.version("PySide6-Essentials")}']
+for name in ('ffmpeg','ffprobe','mkvmerge'):
+    tool = a.tools.resolve()/(name+suffix) if a.tools else getattr(a,name).resolve()
+    result = subprocess.run([str(tool), '--version' if name=='mkvmerge' else '-version'],
+                            capture_output=True,text=True,encoding='utf-8',errors='replace',check=True)
+    version_info.append(result.stdout)
+version_file = a.work.resolve()/'BUILD_INFO.txt'
+version_file.write_text('\n'.join(version_info),encoding='utf-8')
+args += ['--add-data',str(version_file)+os.pathsep+'.']
+notices=ROOT/'THIRD_PARTY.md'
+args+=['--add-data',str(notices)+os.pathsep+'.',str(ROOT/'main.py')]
+os.environ.setdefault('PYINSTALLER_CONFIG_DIR',str(a.work.resolve()/'pyinstaller-config'))
+subprocess.run(args,cwd=ROOT,check=True)
+if sys.platform=='darwin':
+    bundle=a.dist.resolve()/f'{NAME}.app'
+    info=bundle/'Contents'/'Info.plist'
+    metadata=plistlib.loads(info.read_bytes())
+    metadata.update(CFBundleShortVersionString=__version__,CFBundleVersion=__version__,
+                    CFBundleDisplayName=f'TV Converter {__version__}',
+                    LSMinimumSystemVersion=a.macos_min_version)
+    info.write_bytes(plistlib.dumps(metadata))
+    # Keep recoverable source and build instructions inside each Mac app.
+    with zipfile.ZipFile(bundle/'Contents/Resources/Development-source.zip','w',zipfile.ZIP_DEFLATED) as z:
+        for path in ROOT.rglob('*'):
+            if path.is_file() and not any(part in ('.git','__pycache__','.venv','.build-venv','build','dist','vendor','release-assets') for part in path.relative_to(ROOT).parts):
+                z.write(path,path.relative_to(ROOT))
+    subprocess.run(['codesign','--force','--deep','--sign','-',str(bundle)],check=True)
+    subprocess.run(['codesign','--verify','--deep','--strict',str(bundle)],check=True)
+print('Built in',a.dist.resolve())

@@ -5,6 +5,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload tested packages to the current version's release
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -45,6 +50,7 @@ jobs:
           brew install ffmpeg mkvtoolnix
           mkdir -p vendor
           cp "$(command -v ffmpeg)" "$(command -v ffprobe)" "$(command -v mkvmerge)" vendor/
+          python packaging/isolate_macos_qt.py vendor
           mkdir -p vendor/licenses
           cp -R "$(brew --prefix ffmpeg)/.bottle" vendor/licenses/ffmpeg-bottle || true
           cp -R "$(brew --prefix mkvtoolnix)/share/doc" vendor/licenses/mkvtoolnix-docs || true
@@ -106,7 +112,7 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || inputs.publish
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -120,5 +126,11 @@ jobs:
       - name: Publish tested builds
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "TV Converter ${RELEASE_TAG#v}" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Packages for Mac, Windows and Linux."
+          RELEASE_TAG: v1.3
+        run: |
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            gh release edit "$RELEASE_TAG" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Packages for Mac, Windows and Linux."
+          else
+            gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "TV Converter ${RELEASE_TAG#v}" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Packages for Mac, Windows and Linux."
+          fi

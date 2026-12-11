@@ -2,6 +2,7 @@ import dataclasses
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch, Mock
 from tv_converter.core import *
 from test_core import media
 
@@ -12,6 +13,13 @@ class Version13Tests(unittest.TestCase):
         self.media = media(self.tracks, '/input/film.avi')
         self.selection = Selection((1,), (), 1, None)
         self.tools = Tools('ffmpeg', 'ffprobe', 'mkvmerge')
+
+    def test_windows_omits_unix_only_charset_arguments(self):
+        with patch('tv_converter.core.sys.platform', 'win32'):
+            self.assertEqual(mkvmerge_command(self.tools), ['mkvmerge'])
+            runner = Mock()
+            identify('film.avi', self.tools, runner)
+            runner.json.assert_called_once_with(['mkvmerge', '-J', 'film.avi'])
 
     def test_avi_output_is_mkv(self):
         with tempfile.TemporaryDirectory() as output:

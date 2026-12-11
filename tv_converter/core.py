@@ -419,6 +419,13 @@ def ffmpeg_command(plan, tools, intermediate):
     return cmd
 
 
+def mkvmerge_command(tools):
+    # Windows argv is already Unicode; the charset options are Unix-only.
+    if sys.platform == 'win32':
+        return [tools.mkvmerge]
+    return [tools.mkvmerge, '--command-line-charset', 'UTF-8', '--output-charset', 'UTF-8']
+
+
 def remux_command(plan, tools, audio_file, final, source_info, audio_info):
     # FFprobe stream indices and MKVToolNix track IDs are different namespaces.
     # Both readers enumerate normal container streams in order;
@@ -436,8 +443,7 @@ def remux_command(plan, tools, audio_file, final, source_info, audio_info):
     subtitle_ids = [track_ids[i] for i in plan.selection.subtitles]
     order = ([f'0:{i}' for i in video_ids] + [f'1:{i}' for i in audio_ids]
              + [f'0:{i}' for i in subtitle_ids])
-    cmd = [tools.mkvmerge, '--command-line-charset', 'UTF-8',
-           '--output-charset', 'UTF-8', '--gui-mode', '-o', str(final),
+    cmd = mkvmerge_command(tools) + ['--gui-mode', '-o', str(final),
            '--track-order', ','.join(order), '--no-audio']
     if subtitle_ids:
         cmd += ['--subtitle-tracks', ','.join(map(str, subtitle_ids))]
@@ -506,8 +512,7 @@ def cue_counts(path, runner):
 def identify(path, tools, runner):
     # Finder may launch without a UTF-8 locale. MKVToolNix otherwise truncates
     # JSON at the first unrepresentable track name while still returning zero.
-    return runner.json([tools.mkvmerge, '--command-line-charset', 'UTF-8',
-                        '--output-charset', 'UTF-8', '-J', path])
+    return runner.json(mkvmerge_command(tools) + ['-J', path])
 
 
 def audio_video_separation(packets, video_index, audio_indices):

@@ -13,6 +13,11 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tv_converter.self_update import APP_NAME, executable_in, make_plan
 
+def fail(message):
+    annotation=str(message).replace('%','%25').replace('\r','%0D').replace('\n','%0A')
+    print('::error::'+annotation,flush=True)
+    raise SystemExit(message)
+
 p=argparse.ArgumentParser();p.add_argument('--dist',type=Path,required=True);a=p.parse_args()
 source=a.dist/(APP_NAME+'.app' if sys.platform=='darwin' else APP_NAME)
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
@@ -26,8 +31,12 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     plan_path=make_plan(install,new_root,workspace,self_test=True)
     env=dict(os.environ,PYINSTALLER_RESET_ENVIRONMENT='1',QT_QPA_PLATFORM='offscreen')
     parent=subprocess.Popen([str(executable_in(install)),'--self-test-update-parent',str(plan_path)],env=env)
-    if parent.wait(timeout=30)!=0:
-        raise SystemExit('Update parent failed to launch helper.')
+    try:
+        result=parent.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        parent.kill();parent.wait();fail('Update parent did not exit after starting its helper.')
+    if result!=0:
+        fail(f'Update parent failed to launch helper (exit {result}).')
     deadline=time.monotonic()+90
     while time.monotonic()<deadline:
         try:plan=json.loads(plan_path.read_text())
@@ -36,10 +45,10 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
             break
         time.sleep(.1)
     if plan.get('state')!='complete':
-        raise SystemExit('Packaged automatic update failed: '+str(plan.get('error',plan)))
+        fail('Packaged automatic update failed: '+str(plan.get('error',plan)))
     if not (install/'update-test-marker.txt').is_file():
-        raise SystemExit('Updated app was not installed.')
+        fail('Updated app was not installed.')
     if (workspace/'backup').exists():
-        raise SystemExit('Old app backup was not removed after healthy startup.')
+        fail('Old app backup was not removed after healthy startup.')
     time.sleep(.5)  # let the copied helper close its executable on Windows
     print('Packaged app replacement and startup handshake passed.')

@@ -1,8 +1,16 @@
 import sys
 
 if '--apply-update' in sys.argv:
-    from tv_converter.self_update import apply_update
-    raise SystemExit(apply_update(sys.argv[sys.argv.index('--apply-update')+1]))
+    import json
+    from pathlib import Path
+    path=Path(sys.argv[sys.argv.index('--apply-update')+1])
+    try:
+        from tv_converter.self_update import apply_update
+        result=apply_update(path)
+    except Exception as exc:
+        plan=json.loads(path.read_text());plan.update(state='failed',error=repr(exc))
+        path.write_text(json.dumps(plan));result=1
+    raise SystemExit(result)
 if '--self-test-update-parent' in sys.argv:
     import json, os
     from pathlib import Path

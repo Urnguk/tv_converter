@@ -13,9 +13,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             platform: macos-arm64
-          - runner: macos-15-intel
+          - runner: macos-26-intel
             platform: macos-x86_64
           - runner: windows-latest
             platform: windows-x86_64
@@ -70,7 +70,7 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Build Mac app
         if: runner.os == 'macOS'
-        run: python packaging/build.py --tools vendor --macos-min-version 15.0 --dist dist --work build
+        run: python packaging/build.py --tools vendor --macos-min-version 26.0 --dist dist --work build
       - name: Build Windows and Linux apps
         if: runner.os != 'macOS'
         run: python packaging/build.py --tools vendor --dist dist --work build

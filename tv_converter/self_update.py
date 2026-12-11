@@ -280,8 +280,8 @@ def apply_update(plan_path):
                 data = json.loads(ack.read_text())
                 if data == {'nonce':plan['nonce'], 'version':plan['version']}:
                     if plan.get('self_test') or process.poll() is None:
-                        plan['state'] = 'complete';path.write_text(json.dumps(plan))
                         shutil.rmtree(backup, ignore_errors=True)
+                        plan['state'] = 'complete';path.write_text(json.dumps(plan))
                         return 0
             if process.poll() is not None:
                 raise ConversionError('The updated app exited before confirming startup.')

@@ -118,6 +118,25 @@ class MatchingTests(unittest.TestCase):
                  [(0,0),(1,0),(0,1),(1,1),(0,2),(1,2),(0,20)]]
         self.assertLessEqual(audio_video_separation(packets,0,[1]),1)
 
+    def test_dts_only_avi_video_packets_are_not_a_storage_gap(self):
+        packets = []
+        for n in range(13):
+            video = {'stream_index':0, 'dts_time':str(n)}
+            if n in (0, 12):
+                video['pts_time'] = str(n)
+            packets.extend((video, {'stream_index':1, 'pts_time':str(n)}))
+        self.assertLessEqual(audio_video_separation(packets, 0, [1]), 1)
+
+    def test_bad_interleave_is_still_rejected_with_dts_only_video(self):
+        packets = [{'stream_index':i, 'dts_time':str(t)} for i,t in
+                   [(0,0),(1,0),(0,20),(1,1),(0,21),(1,20),(1,21)]]
+        self.assertGreater(audio_video_separation(packets, 0, [1]), 5)
+
+    def test_packet_bounds_fall_back_to_dts_for_missing_pts(self):
+        packets = [{'stream_index':0, 'dts_time':'0', 'duration_time':'1'},
+                   {'stream_index':0, 'pts_time':'N/A', 'dts_time':'12', 'duration_time':'1'}]
+        self.assertEqual(packet_bounds(packets, {0}), {0:(0,13)})
+
     def test_long_unselected_track_does_not_affect_duration(self):
         source = {0: (0, 2881.546), 7: (0, 3076.512), 9: (0, 2881.504)}
         verify_track_durations(source, {0: (0, 2881.546), 1: (0, 2881.536)}, [(0,0),(9,1)])

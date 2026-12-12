@@ -517,8 +517,18 @@ def identify(path, tools, runner):
 
 def audio_video_separation(packets, video_index, audio_indices):
     """Measure physical packet-order skew while each pair of tracks is active."""
-    relevant = [(p['stream_index'], float(p['pts_time'])) for p in packets
-                if p['stream_index'] in {video_index, *audio_indices} and 'pts_time' in p]
+    relevant = []
+    indices = {video_index, *audio_indices}
+    for packet in packets:
+        if packet['stream_index'] not in indices:
+            continue
+        # File interleaving follows decode order. MPEG-4 from AVI can have
+        # perfectly valid DTS-only packets, including long runs without PTS.
+        stamp = packet.get('dts_time')
+        if stamp in (None, 'N/A'):
+            stamp = packet.get('pts_time')
+        if stamp not in (None, 'N/A'):
+            relevant.append((packet['stream_index'], float(stamp)))
     ends = {}
     for index, pts in relevant:
         ends[index] = max(ends.get(index, pts), pts)
@@ -538,9 +548,14 @@ def packet_bounds(packets, indices):
     bounds = {}
     for packet in packets:
         index = packet.get('stream_index')
-        if index not in indices or packet.get('pts_time') in (None, 'N/A'):
+        if index not in indices:
             continue
-        start = float(packet['pts_time'])
+        stamp = packet.get('pts_time')
+        if stamp in (None, 'N/A'):
+            stamp = packet.get('dts_time')
+        if stamp in (None, 'N/A'):
+            continue
+        start = float(stamp)
         duration = packet.get('duration_time')
         end = start + (float(duration) if duration not in (None, 'N/A') else 0)
         previous = bounds.get(index, (start, end))
@@ -636,7 +651,7 @@ def verify_output(plan, output, tools, runner, original_identification):
     if not any(cues.get(n,0) for n in video_numbers):
         raise ConversionError('Video seek cues are missing.')
     packets = runner.json([tools.ffprobe, '-v', 'error', '-show_packets', '-show_entries',
-                           'packet=stream_index,pts_time,duration_time', '-of', 'json', output])['packets']
+                           'packet=stream_index,pts_time,dts_time,duration_time', '-of', 'json', output])['packets']
     pairs = ([(a.index, b.index) for a, b in zip(expected_video, result.of_kind('video'))]
              + list(zip(plan.selection.audio, [t.index for t in result.of_kind('audio')])))
     source_bounds = source_packet_bounds(plan.media.path, {a for a, _ in pairs}, tools, runner)

@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.3 — 12 December 2026
+
+- Fixed false audio/video separation errors with AVI files.
+
 ## 1.3.2 — 12 December 2026
 
 - Fixed a Mac crash when scanning files.

@@ -147,7 +147,15 @@ jobs:
             RELEASE_TAG="v$(python -c 'from tv_converter import __version__; print(__version__)')"
           fi
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" release-assets/* --clobber
+            existing=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+            for package in release-assets/*; do
+              name=$(basename "$package")
+              if printf '%s\n' "$existing" | grep -Fxq "$name"; then
+                echo "Keeping published package: $name"
+              else
+                gh release upload "$RELEASE_TAG" "$package"
+              fi
+            done
             gh release edit "$RELEASE_TAG" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Download the package for your platform below."
           else
             gh release create "$RELEASE_TAG" release-assets/* --verify-tag --title "TV Converter ${RELEASE_TAG#v}" --notes "MKV and AVI input, selectable audio formats, and in-app automatic updates. Download the package for your platform below."

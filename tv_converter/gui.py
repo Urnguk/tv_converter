@@ -6,7 +6,7 @@ import json
 import os
 import sys
 import threading
-from PySide6.QtCore import QObject, QThread, Signal, Slot, Qt, QTimer, QUrl
+from PySide6.QtCore import QObject, QThread, Signal, Slot, Qt, QTimer, QUrl, QSize
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QFileDialog, QListWidget, QListWidgetItem, QCheckBox,
@@ -110,6 +110,7 @@ class MainWindow(QMainWindow):
         self.tracks.header().setSectionResizeMode(2,QHeaderView.ResizeMode.ResizeToContents)
         self.tracks.setMinimumHeight(180)
         self.tracks.itemChanged.connect(self.track_changed); adv.addWidget(self.tracks)
+        self.tracks.itemClicked.connect(self.track_clicked)
         form.addWidget(self.advanced_panel); self.advanced_panel.hide()
         audio_row = QHBoxLayout()
         audio_row.addWidget(QLabel('Output audio'))
@@ -383,10 +384,14 @@ class MainWindow(QMainWindow):
         except ConversionError as exc:
             selection=Selection((),(),None,None); hint=str(exc)
         self.track_hint.setText(hint)
+        numbers = {'audio': 0, 'subtitle': 0}
         for track in current.tracks:
             if track.kind not in ('audio','subtitle'):
                 continue
-            item = QTreeWidgetItem(['','Audio: ' + track.label if track.kind=='audio' else 'Subtitle: ' + track.label,''])
+            numbers[track.kind] += 1
+            kind = 'Audio' if track.kind == 'audio' else 'Subtitle'
+            item = QTreeWidgetItem(['',f'{kind} {numbers[track.kind]}: {track.label}',''])
+            item.setToolTip(1, f'Source stream #{track.index}. Numbers follow the source track order.')
             item.setData(0,Qt.ItemDataRole.UserRole,track)
             item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(0,Qt.CheckState.Checked if track.index in (*selection.audio,*selection.subtitles)
@@ -394,7 +399,22 @@ class MainWindow(QMainWindow):
             item.setCheckState(2,Qt.CheckState.Checked if track.index in
                                (selection.default_audio,selection.default_subtitle) else Qt.CheckState.Unchecked)
             self.tracks.addTopLevelItem(item)
+            # Native macOS tree indicators can be almost invisible. Use actual
+            # checkbox widgets, with a full labelled click target in every row.
+            for column, title in ((0, 'Keep'), (2, 'Default')):
+                check = QCheckBox(title)
+                check.setAutoFillBackground(True)
+                check.setChecked(item.checkState(column) == Qt.CheckState.Checked)
+                item.setSizeHint(column, check.sizeHint() + QSize(12, 6))
+                self.tracks.setItemWidget(item, column, check)
+                check.toggled.connect(lambda checked, row=item, col=column:
+                    row.setCheckState(col, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked))
         self.loading=False
+
+    def track_clicked(self, item, column):
+        if column == 1:
+            item.setCheckState(0, Qt.CheckState.Unchecked if
+                item.checkState(0) == Qt.CheckState.Checked else Qt.CheckState.Checked)
 
     def track_changed(self,item,column):
         if self.loading:
@@ -418,9 +438,17 @@ class MainWindow(QMainWindow):
                     if t.kind=='audio': da=t.index
                     else: ds=t.index
         selection=Selection(tuple(audio),tuple(subs),da,ds)
+        for i in range(self.tracks.topLevelItemCount()):
+            row = self.tracks.topLevelItem(i)
+            for col in (0, 2):
+                check = self.tracks.itemWidget(row, col)
+                if check is not None:
+                    check.setChecked(row.checkState(col) == Qt.CheckState.Checked)
         n=self.episode.currentIndex()
         if n==0:
             self.reference=selection
+            self.track_hint.setText('Select tracks to keep; numbers follow the source order.' if audio
+                                    else 'Select at least one audio track.')
         else:
             self.overrides[str(self.media[n].path)]=selection
             self.track_hint.setText('Custom selection for this episode.')

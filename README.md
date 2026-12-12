@@ -23,7 +23,7 @@ Python and the media tools are included. macOS/Windows may warn about an unknown
 3. Choose the output audio format, bitrate and channels.
 4. Check the files you want and click **Convert**.
 
-Advanced Track Selection lets you pick individual tracks and defaults. Selected subtitles, chapters and attachments are kept. Originals are left alone, and existing outputs aren't overwritten.
+Advanced Track Selection has a numbered row for each audio and subtitle track. Use **Keep** to select individual tracks and **Default** to choose which plays initially. Track numbers follow the source order, even when languages are unspecified. Selected subtitles, chapters and attachments are kept. Originals are left alone, and existing outputs aren't overwritten.
 
 AC-3 is the default (640 kb/s, up to 5.1). AAC supports up to 8 channels; E-AC-3 supports up to 5.1 here. You can also choose stereo or copy the original audio without re-encoding it.
 
@@ -33,7 +33,7 @@ Video isn't converted. If the TV doesn't support the original video codec, chang
 
 The app checks GitHub at startup. Choose **Install and restart** to download, verify and install an update inside the app. It keeps the old version until the new one starts successfully. Finish any conversion first; the app's folder needs to be writable.
 
-Installing 1.3 is manual if you're coming from an older version without the updater. Later updates happen inside the app.
+Installing is manual if you're coming from a version older than 1.3. From 1.3 onward, use **Check for updates** inside the app.
 
 ## Run from source
 

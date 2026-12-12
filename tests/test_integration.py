@@ -72,6 +72,26 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(stream_hash(original,'0:a:0'),stream_hash(output,'0:a:0'))
         self.assertEqual(stream_hash(original,'0:v:0'),stream_hash(output,'0:v:0'))
 
+    def test_only_second_unlabelled_avi_audio_is_kept(self):
+        original = self.folder/'two-audio.avi'
+        self.run_ffmpeg(['-f','lavfi','-i','testsrc2=size=64x64:rate=10:duration=2',
+                         '-f','lavfi','-i','sine=frequency=440:duration=2',
+                         '-f','lavfi','-i','sine=frequency=880:duration=2',
+                         '-map','0:v','-map','1:a','-map','2:a',
+                         '-c:v','mpeg4','-c:a','ac3',str(original)])
+        runner = Runner(); media = probe(original, self.tools, runner)
+        first, second = media.of_kind('audio')
+        self.assertEqual((first.lang, second.lang), ('und', 'und'))
+        output = self.folder/'second-audio.mkv'
+        convert(Plan(media, Selection((second.index,), (), second.index, None), output,
+                     audio_options=AudioOptions('copy', None)), self.tools, runner)
+        self.assertEqual(len(probe(output, self.tools, runner).of_kind('audio')), 1)
+        def audio_hash(path, spec):
+            return runner.run([self.tools.ffmpeg,'-v','error','-i',path,'-map',spec,
+                               '-c','copy','-f','hash','-hash','sha256','-']).strip()
+        self.assertEqual(audio_hash(original, '0:a:1'), audio_hash(output, '0:a:0'))
+        self.assertNotEqual(audio_hash(original, '0:a:0'), audio_hash(output, '0:a:0'))
+
 
 if __name__ == '__main__':
     unittest.main()

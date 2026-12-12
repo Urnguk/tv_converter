@@ -2,11 +2,14 @@
 import os
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 import time
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QThread, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from tv_converter.core import Tools
+from tv_converter.core import Tools, Media, Track, Selection, make_plans
 from tv_converter.gui import MainWindow
 from tv_converter.updates import Update
 
@@ -70,3 +73,39 @@ class GuiUpdateTests(unittest.TestCase):
             self.window.close()
             self.assertTrue(self.window.closing)
             self.wait_for_worker()
+
+    def show_unlabelled_avi(self):
+        self.window.media = [Media(Path('/input/two-audio.avi'), (
+            Track(0, 'video', 'mpeg4'), Track(1, 'audio', 'ac3'),
+            Track(2, 'audio', 'ac3')), 6, (), {}, 0, 0)]
+        self.window.reference = Selection((), (), None, None)
+        self.window.episode.addItem('two-audio.avi')
+        self.window.advanced.setChecked(True)
+        self.window.show()
+        self.app.processEvents()
+
+    def test_select_only_second_unlabelled_avi_audio_with_mouse(self):
+        self.show_unlabelled_avi()
+        second = self.window.tracks.topLevelItem(1)
+        self.assertIn('Audio 2:', second.text(1))
+        check = self.window.tracks.itemWidget(second, 0)
+        self.assertTrue(check.isVisible())
+        QTest.mouseClick(check, Qt.MouseButton.LeftButton)
+        self.assertEqual(self.window.reference.audio, (2,))
+        with tempfile.TemporaryDirectory() as output:
+            plans = make_plans(self.window.media, output,
+                               reference_selection=self.window.reference)
+        self.assertEqual(plans[0].selection.audio, (2,))
+        self.assertNotIn('select at least', self.window.track_hint.text().lower())
+
+    def test_default_and_row_click_keep_checkboxes_in_sync(self):
+        self.show_unlabelled_avi()
+        first, second = [self.window.tracks.topLevelItem(i) for i in range(2)]
+        for row in (first, second):
+            QTest.mouseClick(self.window.tracks.itemWidget(row, 2), Qt.MouseButton.LeftButton)
+        self.assertFalse(self.window.tracks.itemWidget(first, 2).isChecked())
+        self.assertEqual(self.window.reference.default_audio, 2)
+        self.window.track_clicked(second, 1)
+        self.assertFalse(self.window.tracks.itemWidget(second, 0).isChecked())
+        self.assertFalse(self.window.tracks.itemWidget(second, 2).isChecked())
+        self.assertEqual(self.window.reference.audio, (1,))

@@ -109,3 +109,36 @@ class GuiUpdateTests(unittest.TestCase):
         self.assertFalse(self.window.tracks.itemWidget(second, 0).isChecked())
         self.assertFalse(self.window.tracks.itemWidget(second, 2).isChecked())
         self.assertEqual(self.window.reference.audio, (1,))
+
+    def wait_for_job(self):
+        deadline = time.monotonic() + 5
+        while self.window.thread is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(.005)
+        self.assertIsNone(self.window.thread)
+
+    def test_completion_callback_runs_on_ui_thread(self):
+        seen = []
+        self.window.launch(lambda cancel, emit: 'result',
+                           lambda result: seen.append((result, QThread.currentThread())))
+        self.wait_for_job()
+        self.assertEqual(seen, [('result', self.app.thread())])
+
+    def test_scan_creates_track_controls_on_ui_thread(self):
+        self.show_unlabelled_avi()
+        media = self.window.media[0]
+        threads = []
+        original = self.window.populate_languages
+        def populate():
+            threads.append(QThread.currentThread())
+            original()
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder)/'two-audio.avi').touch()
+            self.window.input.setText(folder)
+            with patch('tv_converter.gui.probe', return_value=media), \
+                 patch.object(self.window, 'populate_languages', side_effect=populate):
+                self.window.scan_folder()
+                self.wait_for_job()
+        self.assertEqual(threads, [self.app.thread()])
+        self.assertEqual(self.window.tracks.topLevelItemCount(), 2)
+        self.assertTrue(self.window.tracks.itemWidget(self.window.tracks.topLevelItem(1), 0).isVisible())

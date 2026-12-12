@@ -63,22 +63,18 @@ jobs:
         if: runner.os == 'macOS' && runner.arch == 'X64'
         run: |
           mkdir -p vendor/licenses "$RUNNER_TEMP/media-downloads"
-          for tool in ffmpeg ffprobe; do
-            curl --fail --location --retry 3 "https://evermeet.cx/ffmpeg/$tool-9.1.zip" -o "$RUNNER_TEMP/media-downloads/$tool.zip"
-            unzip -q "$RUNNER_TEMP/media-downloads/$tool.zip" -d vendor
-            chmod +x "vendor/$tool"
+          archive=tv_converter_1.3_macos-x86_64.zip
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 300 "https://github.com/Urnguk/tv_converter/releases/download/v1.3/$archive" -o "$RUNNER_TEMP/media-downloads/$archive"
+          (cd "$RUNNER_TEMP/media-downloads" && echo "fad619914aaa705a65e6b5811a8448e89423fa54e05c90025af9631dfee27499  $archive" | shasum -a 256 -c -)
+          unzip -q "$RUNNER_TEMP/media-downloads/$archive" -d "$RUNNER_TEMP/media-downloads/base"
+          base="$RUNNER_TEMP/media-downloads/base/TVConverter.app/Contents/Frameworks"
+          for tool in ffmpeg ffprobe mkvmerge; do
+            ln -s "$base/vendor/$tool" "vendor/$tool"
           done
-          dmg=MKVToolNix-104.0-1-x86_64.dmg
-          curl --fail --location --retry 3 "https://mkvtoolnix.download/macos/releases/104.0/$dmg" -o "$RUNNER_TEMP/media-downloads/$dmg"
-          curl --fail --location --retry 3 "https://mkvtoolnix.download/macos/releases/104.0/$dmg.sha256" -o "$RUNNER_TEMP/media-downloads/$dmg.sha256"
-          (cd "$RUNNER_TEMP/media-downloads" && shasum -a 256 -c "$dmg.sha256")
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mkv-mount" "$RUNNER_TEMP/media-downloads/$dmg"
-          mkvmerge=$(find "$RUNNER_TEMP/mkv-mount" -type f -name mkvmerge -print -quit)
-          test -n "$mkvmerge"
-          ln -s "$mkvmerge" vendor/mkvmerge
-          echo "MKVMERGE_SOURCE=$mkvmerge" >> "$GITHUB_ENV"
-          curl --fail --location --retry 3 https://evermeet.cx/ffmpeg/ -o vendor/licenses/ffmpeg-build.html
-          curl --fail --location --retry 3 https://mkvtoolnix.download/downloads.html -o vendor/licenses/mkvtoolnix-downloads.html
+          if [ -d "$base/vendor/licenses" ]; then
+            cp -R "$base/vendor/licenses/." vendor/licenses/
+          fi
+          echo "Media tools from the tested v1.3 Intel Mac package; SHA-256 verified." > vendor/licenses/tool-build.txt
       - name: Install Windows media tools
         if: runner.os == 'Windows'
         shell: pwsh

@@ -1,6 +1,14 @@
 # Changes
 
+## 1.3.2 — 12 December 2026
+
+- Fixed a Mac crash when scanning files: scan and conversion results now update the interface on its main thread.
+- Kept the track selection fixes from 1.3.1.
+- Removed duplicate checkbox indicators and clipped labels on Mac.
+
 ## 1.3.1 — 12 December 2026
+
+Mac users should use 1.3.2, which also fixes a scan crash found during native testing.
 
 - Visible Keep and Default checkboxes for individual tracks.
 - Audio and subtitle tracks are numbered, so you can tell them apart when their language is unspecified.

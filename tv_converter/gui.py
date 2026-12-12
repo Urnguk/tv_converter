@@ -28,6 +28,7 @@ class Worker(QObject):
         super().__init__()
         self.fn, self.cancel = fn, cancel
 
+    @Slot()
     def run(self):
         try:
             self.result.emit(self.fn(self.cancel, self.progress.emit))
@@ -393,48 +394,53 @@ class MainWindow(QMainWindow):
             item = QTreeWidgetItem(['',f'{kind} {numbers[track.kind]}: {track.label}',''])
             item.setToolTip(1, f'Source stream #{track.index}. Numbers follow the source track order.')
             item.setData(0,Qt.ItemDataRole.UserRole,track)
-            item.setFlags(item.flags()|Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(0,Qt.CheckState.Checked if track.index in (*selection.audio,*selection.subtitles)
-                               else Qt.CheckState.Unchecked)
-            item.setCheckState(2,Qt.CheckState.Checked if track.index in
-                               (selection.default_audio,selection.default_subtitle) else Qt.CheckState.Unchecked)
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+            self.set_track_check(item, 0, track.index in (*selection.audio, *selection.subtitles))
+            self.set_track_check(item, 2, track.index in (selection.default_audio, selection.default_subtitle))
             self.tracks.addTopLevelItem(item)
             # Native macOS tree indicators can be almost invisible. Use actual
             # checkbox widgets, with a full labelled click target in every row.
             for column, title in ((0, 'Keep'), (2, 'Default')):
                 check = QCheckBox(title)
                 check.setAutoFillBackground(True)
-                check.setChecked(item.checkState(column) == Qt.CheckState.Checked)
+                check.setChecked(self.track_check(item, column))
                 item.setSizeHint(column, check.sizeHint() + QSize(12, 6))
                 self.tracks.setItemWidget(item, column, check)
                 check.toggled.connect(lambda checked, row=item, col=column:
-                    row.setCheckState(col, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked))
+                    self.set_track_check(row, col, checked))
         self.loading=False
+
+    @staticmethod
+    def track_check(item, column):
+        return bool(item.data(column, Qt.ItemDataRole.UserRole + 1))
+
+    @staticmethod
+    def set_track_check(item, column, checked):
+        item.setData(column, Qt.ItemDataRole.UserRole + 1, bool(checked))
 
     def track_clicked(self, item, column):
         if column == 1:
-            item.setCheckState(0, Qt.CheckState.Unchecked if
-                item.checkState(0) == Qt.CheckState.Checked else Qt.CheckState.Checked)
+            self.set_track_check(item, 0, not self.track_check(item, 0))
 
     def track_changed(self,item,column):
         if self.loading:
             return
         self.loading=True
         track=item.data(0,Qt.ItemDataRole.UserRole)
-        if column==2 and item.checkState(2)==Qt.CheckState.Checked:
-            item.setCheckState(0,Qt.CheckState.Checked)
+        if column==2 and self.track_check(item, 2):
+            self.set_track_check(item, 0, True)
             for i in range(self.tracks.topLevelItemCount()):
                 other=self.tracks.topLevelItem(i)
                 if other is not item and other.data(0,Qt.ItemDataRole.UserRole).kind==track.kind:
-                    other.setCheckState(2,Qt.CheckState.Unchecked)
-        if column==0 and item.checkState(0)!=Qt.CheckState.Checked:
-            item.setCheckState(2,Qt.CheckState.Unchecked)
+                    self.set_track_check(other, 2, False)
+        if column==0 and not self.track_check(item, 0):
+            self.set_track_check(item, 2, False)
         audio,subs=[],[]; da=ds=None
         for i in range(self.tracks.topLevelItemCount()):
             row=self.tracks.topLevelItem(i); t=row.data(0,Qt.ItemDataRole.UserRole)
-            if row.checkState(0)==Qt.CheckState.Checked:
+            if self.track_check(row, 0):
                 (audio if t.kind=='audio' else subs).append(t.index)
-                if row.checkState(2)==Qt.CheckState.Checked:
+                if self.track_check(row, 2):
                     if t.kind=='audio': da=t.index
                     else: ds=t.index
         selection=Selection(tuple(audio),tuple(subs),da,ds)
@@ -443,7 +449,7 @@ class MainWindow(QMainWindow):
             for col in (0, 2):
                 check = self.tracks.itemWidget(row, col)
                 if check is not None:
-                    check.setChecked(row.checkState(col) == Qt.CheckState.Checked)
+                    check.setChecked(self.track_check(row, col))
         n=self.episode.currentIndex()
         if n==0:
             self.reference=selection
@@ -461,6 +467,7 @@ class MainWindow(QMainWindow):
             self.overrides.pop(str(self.media[n].path),None); self.show_tracks()
 
     def launch(self,fn,done):
+        self.job_done = done
         self.cancel_event=threading.Event()
         self.controls.setEnabled(False); self.start.setEnabled(False); self.cancel.setEnabled(True)
         self.queue.setEnabled(False); self.select_all.setEnabled(False); self.clear_all.setEnabled(False)
@@ -469,13 +476,18 @@ class MainWindow(QMainWindow):
         self.worker=Worker(fn,self.cancel_event); self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.progress.connect(self.on_progress)
-        self.worker.result.connect(done); self.worker.error.connect(self.on_error)
+        self.worker.result.connect(self.job_result); self.worker.error.connect(self.on_error)
         self.worker.finished.connect(self.thread.quit)
         self.worker.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.job_finished)
         self.thread.finished.connect(self.thread.deleteLater)
         self.thread.start()
 
+    @Slot(object)
+    def job_result(self, result):
+        self.job_done(result)
+
+    @Slot(str)
     def on_error(self,text):
         self.status.setText(text.split('\n')[0]); self.logs.append(text)
         for i in range(self.queue.topLevelItemCount()):
@@ -484,8 +496,10 @@ class MainWindow(QMainWindow):
         if not self.closing and not self.cancel_event.is_set():
             QMessageBox.warning(self,'Unable to complete',text)
 
+    @Slot()
     def job_finished(self):
         self.thread=None; self.worker=None
+        self.job_done=None
         self.controls.setEnabled(True); self.cancel.setEnabled(False)
         self.queue.setEnabled(True); self.select_all.setEnabled(True); self.clear_all.setEnabled(True)
         self.refresh_episode_selection()
@@ -575,6 +589,7 @@ class MainWindow(QMainWindow):
             self.status.setText(f'Finished {len(reports)} episode(s). Ready to copy to your TV drive.')
         self.launch(run,done)
 
+    @Slot(int, str)
     def on_progress(self,value,text):
         self.progress.setValue(value)
         if text.startswith('@row:'):

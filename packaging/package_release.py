@@ -26,6 +26,8 @@ if a.platform.startswith('macos'):
 else:
     folder = a.dist/name
     shutil.copy2(ROOT/'README.md',folder/'README.md')
+    if (ROOT/'CHANGELOG.md').is_file():
+        shutil.copy2(ROOT/'CHANGELOG.md',folder/'CHANGELOG.md')
     if a.platform.startswith('linux'):
         with tarfile.open(archive, 'w:gz') as tar:
             tar.add(folder, arcname=folder.name)

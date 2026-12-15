@@ -92,6 +92,8 @@ jobs:
           done
       - name: Test real AVI and MKV conversions
         run: python -m unittest discover -s tests -v
+      - name: Test selection controls with platform styles
+        run: python packaging/test_selection_styles.py
       - name: Build Mac app
         if: runner.os == 'macOS' && runner.arch == 'ARM64'
         run: python packaging/build.py --tools vendor --macos-min-version 26.0 --dist dist --work build

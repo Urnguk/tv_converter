@@ -1,5 +1,9 @@
 # Changes
 
+## 1.3.4 — 15 December 2026
+
+- Fixed individual language and episode selection checkboxes.
+
 ## 1.3.3 — 12 December 2026
 
 - Fixed false audio/video separation errors with AVI files.

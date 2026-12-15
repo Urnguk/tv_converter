@@ -284,7 +284,7 @@ class MainWindow(QMainWindow):
 
     def selected_episode_indices(self):
         return [i for i in range(self.queue.topLevelItemCount())
-                if self.queue.topLevelItem(i).checkState(0)==Qt.CheckState.Checked]
+                if self.track_check(self.queue.topLevelItem(i), 0)]
 
     def refresh_episode_selection(self):
         count=len(self.selected_episode_indices())
@@ -293,6 +293,9 @@ class MainWindow(QMainWindow):
 
     def episode_check_changed(self,item,column):
         if column==0:
+            check = self.queue.itemWidget(item, 0)
+            if check is not None:
+                check.setChecked(self.track_check(item, 0))
             self.refresh_episode_selection()
 
     def set_all_episodes(self,checked):
@@ -300,7 +303,9 @@ class MainWindow(QMainWindow):
             return
         self.queue.blockSignals(True)
         for i in range(self.queue.topLevelItemCount()):
-            self.queue.topLevelItem(i).setCheckState(0,Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            row = self.queue.topLevelItem(i)
+            self.set_track_check(row, 0, checked)
+            self.queue.itemWidget(row, 0).setChecked(checked)
         self.queue.blockSignals(False)
         self.refresh_episode_selection()
 
@@ -329,7 +334,7 @@ class MainWindow(QMainWindow):
 
     def selected_languages(self, view):
         return {view.item(i).data(Qt.ItemDataRole.UserRole) for i in range(view.count())
-                if view.item(i).checkState()==Qt.CheckState.Checked}
+                if view.item(i).data(Qt.ItemDataRole.UserRole + 1)}
 
     def populate_languages(self):
         self.loading = True
@@ -337,11 +342,18 @@ class MainWindow(QMainWindow):
             view.clear()
             for lang in sorted({t.lang for m in self.media for t in m.of_kind(kind)},
                                key=lambda x:(x!='eng',LANGUAGES.get(x,x))):
-                item = QListWidgetItem(LANGUAGES.get(lang,lang))
+                item = QListWidgetItem()
                 item.setData(Qt.ItemDataRole.UserRole,lang)
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(Qt.CheckState.Checked if lang=='eng' else Qt.CheckState.Unchecked)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                item.setData(Qt.ItemDataRole.UserRole + 1, lang == 'eng')
                 view.addItem(item)
+                check = QCheckBox(LANGUAGES.get(lang, lang))
+                check.setAutoFillBackground(True)
+                check.setChecked(lang == 'eng')
+                item.setSizeHint(check.sizeHint() + QSize(12, 6))
+                view.setItemWidget(item, check)
+                check.toggled.connect(lambda checked, row=item:
+                    row.setData(Qt.ItemDataRole.UserRole + 1, checked))
         self.loading = False
         self.seed_reference()
 
@@ -534,10 +546,18 @@ class MainWindow(QMainWindow):
             self.media=result; self.loading=True; self.episode.clear(); self.queue.clear()
             for m in result:
                 self.episode.addItem(m.path.name)
-                row=QTreeWidgetItem([m.path.name,'Ready'])
-                row.setFlags(row.flags()|Qt.ItemFlag.ItemIsUserCheckable)
-                row.setCheckState(0,Qt.CheckState.Checked)
+                row=QTreeWidgetItem(['','Ready'])
+                row.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                self.set_track_check(row, 0, True)
                 self.queue.addTopLevelItem(row)
+                check = QCheckBox(m.path.name)
+                check.setToolTip(m.path.name)
+                check.setAutoFillBackground(True)
+                check.setChecked(True)
+                row.setSizeHint(0, check.sizeHint() + QSize(12, 6))
+                self.queue.setItemWidget(row, 0, check)
+                check.toggled.connect(lambda checked, item=row:
+                    self.set_track_check(item, 0, checked))
             self.loading=False; self.populate_languages()
             self.refresh_episode_selection()
             self.summary.setText(f'{len(result)} episode(s) · {sum(m.duration for m in result)/60:.0f} minutes total')

@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from PySide6.QtCore import QThread, Qt
+from PySide6.QtCore import QThread, Qt, QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from tv_converter.core import Tools, Media, Track, Selection, make_plans
@@ -142,3 +142,53 @@ class GuiUpdateTests(unittest.TestCase):
         self.assertEqual(threads, [self.app.thread()])
         self.assertEqual(self.window.tracks.topLevelItemCount(), 2)
         self.assertTrue(self.window.tracks.itemWidget(self.window.tracks.topLevelItem(1), 0).isVisible())
+
+    def test_non_english_languages_can_be_checked_with_mouse(self):
+        self.window.media = [Media(Path('/input/episode.mkv'), (
+            Track(0, 'video', 'h264'), Track(1, 'audio', 'aac', lang='eng'),
+            Track(2, 'audio', 'aac', lang='rus'), Track(3, 'subtitle', 'subrip', lang='rus')),
+            6, (), {}, 0, 0)]
+        self.window.reference = Selection((), (), None, None)
+        self.window.episode.addItem('episode.mkv')
+        self.window.populate_languages()
+        self.window.show(); self.app.processEvents()
+        for view in (self.window.audio_languages, self.window.subtitle_languages):
+            item = next(view.item(i) for i in range(view.count())
+                        if view.item(i).data(Qt.ItemDataRole.UserRole) == 'rus')
+            check = view.itemWidget(item)
+            self.assertTrue(check.isVisible())
+            QTest.mouseClick(check, Qt.MouseButton.LeftButton, pos=QPoint(10, check.height()//2))
+            self.assertIn('rus', self.window.selected_languages(view))
+        english = next(self.window.audio_languages.item(i)
+                       for i in range(self.window.audio_languages.count())
+                       if self.window.audio_languages.item(i).data(Qt.ItemDataRole.UserRole) == 'eng')
+        check = self.window.audio_languages.itemWidget(english)
+        QTest.mouseClick(check, Qt.MouseButton.LeftButton, pos=QPoint(10, check.height()//2))
+        self.assertEqual(self.window.reference.audio, (2,))
+        self.assertEqual(self.window.reference.subtitles, (3,))
+
+    def test_individual_episode_checkboxes_and_bulk_buttons_stay_in_sync(self):
+        media = Media(Path('/input/episode.mkv'), (Track(0, 'video', 'h264'),
+            Track(1, 'audio', 'aac', lang='eng')), 6, (), {}, 0, 0)
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ('one.mkv', 'two.mkv'):
+                (Path(folder)/name).touch()
+            self.window.input.setText(folder)
+            with patch('tv_converter.gui.probe', return_value=media):
+                self.window.scan_folder(); self.wait_for_job()
+        self.window.show(); self.app.processEvents()
+        row = self.window.queue.topLevelItem(1)
+        check = self.window.queue.itemWidget(row, 0)
+        def click():
+            QTest.mouseClick(check, Qt.MouseButton.LeftButton, pos=QPoint(10, check.height()//2))
+        click()
+        self.assertEqual(self.window.selected_episode_indices(), [0])
+        self.assertEqual(self.window.selection_count.text(), '1 of 2 episodes selected')
+        self.window.set_all_episodes(False)
+        self.assertFalse(check.isChecked())
+        click()
+        self.assertEqual(self.window.selected_episode_indices(), [1])
+        self.window.set_all_episodes(True)
+        self.assertTrue(check.isChecked())
+        click()
+        self.assertEqual(self.window.selected_episode_indices(), [0])

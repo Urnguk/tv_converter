@@ -12,6 +12,7 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tv_converter.self_update import APP_NAME, executable_in, make_plan
+from tv_converter.windows_update import is_admin, run_elevated
 
 def fail(message):
     annotation=str(message).replace('%','%25').replace('\r','%0D').replace('\n','%0A')
@@ -30,7 +31,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     (new_root/'update-test-marker.txt').write_text('new package')
     plan_path=make_plan(install,new_root,workspace,self_test=True)
     env=dict(os.environ,PYINSTALLER_RESET_ENVIRONMENT='1',QT_QPA_PLATFORM='offscreen')
-    parent=subprocess.Popen([str(executable_in(install)),'--self-test-update-parent',str(plan_path)],env=env)
+    parent=subprocess.Popen([str(executable_in(install)),'--self-test-update-parent',str(plan_path)],env=env,
+                            cwd=str(install))
     try:
         result=parent.wait(timeout=30)
     except subprocess.TimeoutExpired:
@@ -52,3 +54,13 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
         fail('Old app backup was not removed after healthy startup.')
     time.sleep(.5)  # let the copied helper close its executable on Windows
     print('Packaged app replacement and startup handshake passed.')
+    report = plan.get('report')
+    if not report or not Path(report).is_file():
+        fail('Update diagnostics were not saved.')
+    if os.name == 'nt' and is_admin():
+        elevated = base/'elevated launch Проба.json'
+        run_elevated(executable_in(install), ['--self-test-elevated-launch', str(elevated)], wait=True)
+        result = json.loads(elevated.read_text(encoding='utf-8'))
+        if not result['admin'] or Path(result['cwd']).resolve().is_relative_to(install):
+            fail('Elevated launch did not use admin rights and an independent working directory.')
+        print('Native Windows elevated launch and Unicode arguments passed.')

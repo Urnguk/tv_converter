@@ -1,7 +1,7 @@
 """Verified downloads and a separate process for replacing a running app.
 
 The helper runs from its own copy, waits for the old process to exit and rolls
-back if the new app fails its startup handshake. No administrator access needed.
+back if the new app fails its startup handshake.
 """
 from __future__ import annotations
 import ctypes
@@ -24,6 +24,8 @@ import certifi
 from . import __version__
 from .updates import version_number
 from .core import Cancelled, ConversionError
+from .update_diagnostics import save_report, new_log_path, error_text
+from .windows_update import is_windows
 
 APP_NAME = 'TVConverter'
 MAX_ARCHIVE = 2 * 1024**3
@@ -132,6 +134,7 @@ def make_plan(install, new_root, workspace, *, self_test=False):
     shutil.copytree(install, helper_root, symlinks=True)
     plan = {'install':str(install), 'new_root':str(new_root), 'workspace':str(workspace),
             'parent_pid':os.getpid(), 'version':__version__ if self_test else None,
+            'from_version':__version__, 'steps':['package prepared'],
             'nonce':secrets.token_hex(24), 'self_test':self_test, 'state':'prepared'}
     path = workspace/'plan.json'
     path.write_text(json.dumps(plan), encoding='utf-8')
@@ -140,6 +143,21 @@ def make_plan(install, new_root, workspace, *, self_test=False):
 
 
 def prepare_update(update, cancel, progress=lambda f,t:None):
+    try:
+        return _prepare_update(update, cancel, progress)
+    except Exception as exc:
+        try:
+            install = app_root()
+        except Exception:
+            install = None
+        report = save_report(install, stage='cancelled' if isinstance(exc, Cancelled) else 'preparing update',
+                             error=exc, plan={'version':update.version})
+        if isinstance(exc, Cancelled):
+            raise
+        raise ConversionError(error_text(exc, report)) from exc
+
+
+def _prepare_update(update, cancel, progress):
     if not getattr(sys, 'frozen', False):
         raise ConversionError('Run the packaged app for automatic updates. Source checkouts update with Git.')
     if not update.asset_name or not update.sha256:
@@ -152,8 +170,6 @@ def prepare_update(update, cancel, progress=lambda f,t:None):
         not isinstance(expected_hash,str) or len(expected_hash) != 64):
         raise ConversionError('Invalid package information from GitHub.')
     install = app_root()
-    if not os.access(install.parent, os.W_OK):
-        raise ConversionError('Move the app to a writable folder before updating it.')
     if shutil.disk_usage(install.parent).free < size * 12 + 256 * 1024**2:
         raise ConversionError('Not enough free space to safely install and back up this update.')
     workspace = Path(tempfile.mkdtemp(prefix='.TVConverter-update-', dir=install.parent))
@@ -215,7 +231,7 @@ def spawn_helper(plan_path):
     subprocess.Popen([str(helper), '--apply-update', str(plan_path)], env=env,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, creationflags=flags,
-                     start_new_session=os.name != 'nt')
+                     start_new_session=os.name != 'nt', cwd=str(plan_path.parent))
 
 
 def _alive(pid):
@@ -252,6 +268,40 @@ def _retry_replace(source, target):
 
 
 def apply_update(plan_path):
+    plan_path = Path(plan_path).resolve()
+    previous = Path.cwd()
+    try:
+        # Also safe when invoked directly from the installed application's folder.
+        os.chdir(Path(plan_path).resolve().parent)
+        return _apply_update(plan_path)
+    finally:
+        try:
+            os.chdir(previous)
+        except OSError:
+            os.chdir(Path(plan_path).resolve().parent.parent)
+
+
+def _checkpoint(path, plan, step):
+    plan.setdefault('steps', []).append(step)
+    temporary = path.with_suffix('.tmp')
+    temporary.write_text(json.dumps(plan), encoding='utf-8')
+    os.replace(temporary, path)
+
+
+def _start_app(install, args, plan=None):
+    log = new_log_path(install, '.log')
+    if plan is not None and log:
+        plan['startup_log'] = str(log)
+    stream = log.open('wb') if log else None
+    try:
+        return subprocess.Popen([str(executable_in(install)), *map(str, args)], env=fresh_environment(),
+            cwd=str(install.parent), stdout=stream or subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    finally:
+        if stream:
+            stream.close()
+
+
+def _apply_update(plan_path):
     """Runs in the copied helper, never from the application being replaced."""
     path = Path(plan_path).resolve();workspace = path.parent
     plan = json.loads(path.read_text());install = Path(plan['install'])
@@ -263,16 +313,25 @@ def apply_update(plan_path):
         raise ConversionError('Invalid update plan.')
     process = None
     try:
+        _checkpoint(path, plan, 'waiting for the old app to exit')
         deadline = time.monotonic() + 60
         while _alive(plan['parent_pid']):
             if time.monotonic() > deadline:
                 raise ConversionError('The old application did not exit; update was not installed.')
             time.sleep(.1)
+        _checkpoint(path, plan, 'moving the old app to backup')
         _retry_replace(install, backup)
+        _checkpoint(path, plan, 'installing the new app')
         _retry_replace(new_root, install)
-        env = fresh_environment()
+        if is_windows() and (backup/'logs/updates').is_dir():
+            try:
+                shutil.copytree(backup/'logs/updates', install/'logs/updates', dirs_exist_ok=True)
+            except OSError as exc:
+                plan['steps'].append('Could not preserve previous update logs: '+str(exc))
         flag = '--self-test-update-health' if plan.get('self_test') else '--updated-from'
-        process = subprocess.Popen([str(executable_in(install)),flag,str(path)], env=env)
+        _checkpoint(path, plan, 'starting the updated app')
+        process = _start_app(install, [flag, path], plan)
+        _checkpoint(path, plan, 'waiting for startup confirmation')
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             ack = workspace/'ready.json'
@@ -281,10 +340,12 @@ def apply_update(plan_path):
                 if data == {'nonce':plan['nonce'], 'version':plan['version']}:
                     if plan.get('self_test') or process.poll() is None:
                         shutil.rmtree(backup, ignore_errors=True)
-                        plan['state'] = 'complete';path.write_text(json.dumps(plan))
+                        plan['state'] = 'complete'
+                        plan['report'] = save_report(install, stage='complete', plan=plan)
+                        _checkpoint(path, plan, 'update complete')
                         return 0
             if process.poll() is not None:
-                raise ConversionError('The updated app exited before confirming startup.')
+                raise ConversionError(f'The updated app exited before confirming startup (code {process.poll()}).')
             time.sleep(.1)
         raise ConversionError('The updated app did not confirm startup.')
     except Exception as exc:
@@ -294,16 +355,25 @@ def apply_update(plan_path):
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 process.kill();process.wait()
-        if backup.exists():
-            if install.exists():
-                _retry_replace(install, workspace/'failed')
-            _retry_replace(backup, install)
+        plan['old_version_kept'] = install.exists() and 'installing the new app' not in plan['steps']
+        try:
+            if backup.exists():
+                if install.exists():
+                    _retry_replace(install, workspace/'failed')
+                    startup = plan.get('startup_log')
+                    if startup and Path(startup).is_relative_to(install):
+                        plan['startup_log'] = str(workspace/'failed'/Path(startup).relative_to(install))
+                _retry_replace(backup, install)
+                plan['steps'].append('previous version restored')
+                plan['old_version_kept'] = True
+        except Exception as restore_error:
+            exc = ConversionError(f'{exc}\nRestoring the previous version also failed: {restore_error}')
+        plan['state'] = 'failed';plan['error'] = str(exc)
+        plan['report'] = save_report(install, stage=plan['steps'][-1], error=exc, plan=plan)
+        _checkpoint(path, plan, 'update failed')
         if (not plan.get('self_test') and install.exists()
                 and not _alive(plan['parent_pid'])):
-            subprocess.Popen([str(executable_in(install)), '--update-failed', str(path)],
-                             env=fresh_environment())
-        plan['state'] = 'failed';plan['error'] = str(exc)
-        path.write_text(json.dumps(plan), encoding='utf-8')
+            _start_app(install, ['--update-failed', path])
         return 1
 
 

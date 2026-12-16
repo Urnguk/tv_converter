@@ -6,9 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from PySide6.QtCore import QThread, Qt, QPoint
+from PySide6.QtCore import QThread, Qt, QPoint, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 from tv_converter.core import Tools, Media, Track, Selection, make_plans
 from tv_converter.gui import MainWindow
 from tv_converter.updates import Update
@@ -73,6 +73,46 @@ class GuiUpdateTests(unittest.TestCase):
             self.window.close()
             self.assertTrue(self.window.closing)
             self.wait_for_worker()
+
+    def test_protected_update_requests_admin_before_download(self):
+        update=Update('1.3.5','https://github.com/release')
+        with patch('tv_converter.gui.app_root',return_value=Path('/app')), \
+             patch('tv_converter.gui.elevation_required',return_value=True), \
+             patch('tv_converter.gui.is_admin',return_value=False), \
+             patch('tv_converter.gui.run_elevated') as elevated, \
+             patch('tv_converter.gui.prepare_update') as prepare:
+            self.window.begin_update(update)
+            self.assertEqual(elevated.call_args.args[1],['--resume-update','1.3.5'])
+            prepare.assert_not_called()
+            self.assertTrue(self.window.closing)
+
+    def test_cancelled_admin_request_keeps_current_app(self):
+        from tv_converter.core import Cancelled
+        update=Update('1.3.5','https://github.com/release')
+        with patch('tv_converter.gui.app_root',return_value=Path('/app')), \
+             patch('tv_converter.gui.elevation_required',return_value=True), \
+             patch('tv_converter.gui.is_admin',return_value=False), \
+             patch('tv_converter.gui.run_elevated',side_effect=Cancelled('Permission cancelled')), \
+             patch.object(self.window,'show_update_error') as error, \
+             patch('tv_converter.gui.prepare_update') as prepare:
+            self.window.begin_update(update)
+            self.assertFalse(self.window.closing)
+            error.assert_called_once_with('Permission cancelled')
+            prepare.assert_not_called()
+
+    def test_error_dialog_copies_the_actual_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            report=Path(temp)/'failure.json';report.write_text('Actual Windows error 32',encoding='utf-8')
+            def copy():
+                for dialog in self.window.findChildren(QMessageBox):
+                    for button in dialog.buttons():
+                        if button.text()=='Copy details':
+                            button.click()
+                            dialog.accept()
+                            return
+            QTimer.singleShot(0,copy)
+            self.window.show_update_error('Update failed',str(report))
+            self.assertEqual(self.app.clipboard().text(),'Actual Windows error 32')
 
     def show_unlabelled_avi(self):
         self.window.media = [Media(Path('/input/two-audio.avi'), (

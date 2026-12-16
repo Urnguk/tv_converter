@@ -31,6 +31,8 @@ if sys.platform=='darwin':
     args+=['--target-architecture','arm64' if os.uname().machine=='arm64' else 'x86_64']
 icon=ROOT/'packaging'/'tv_converter.icns'
 if sys.platform=='darwin' and icon.exists():args+=['--icon',str(icon)]
+if os.name=='nt':args+=['--icon',str(ROOT/'packaging/tv_converter.ico')]
+args+=['--add-data',str(ROOT/'packaging/tv_converter.png')+os.pathsep+'assets']
 suffix='.exe' if os.name=='nt' else ''
 if a.tools:
     folder=a.tools.resolve()
@@ -62,6 +64,15 @@ args += ['--add-data',str(version_file)+os.pathsep+'.']
 args += [str(ROOT/'main.py')]
 os.environ.setdefault('PYINSTALLER_CONFIG_DIR',str(a.work.resolve()/'pyinstaller-config'))
 subprocess.run(args,cwd=ROOT,check=True)
+if sys.platform!='darwin':
+    folder=a.dist.resolve()/NAME
+    shutil.copy2(ROOT/'packaging/tv_converter.png',folder/'tv_converter.png')
+    if os.name=='nt':
+        shutil.copy2(ROOT/'packaging/tv_converter.ico',folder/'tv_converter.ico')
+    else:
+        launcher=folder/'install-desktop.sh'
+        shutil.copy2(ROOT/'packaging/install-desktop.sh',launcher)
+        launcher.chmod(0o755)
 if sys.platform=='darwin':
     bundle=a.dist.resolve()/f'{NAME}.app'
     info=bundle/'Contents'/'Info.plist'

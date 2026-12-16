@@ -83,7 +83,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg mkvtoolnix libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0
+          sudo apt-get install -y ffmpeg mkvtoolnix libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0 desktop-file-utils
           mkdir -p vendor/licenses
           cp /usr/bin/ffmpeg /usr/bin/ffprobe /usr/bin/mkvmerge vendor/
           for package in ffmpeg mkvtoolnix; do
@@ -125,6 +125,8 @@ jobs:
           version=$(python -c 'from tv_converter import __version__; print(__version__)')
           "dist/TVConverter/TVConverter" --self-test-tools
           "dist/TVConverter/TVConverter" --self-test-gui
+      - name: Check native icons and Linux launcher
+        run: python packaging/test_icons.py --dist dist
       - name: Test automatic app replacement and restart
         run: python packaging/test_updater.py --dist dist
       - name: Package native app

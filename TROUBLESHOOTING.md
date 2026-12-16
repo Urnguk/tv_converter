@@ -4,6 +4,8 @@
 
 You may see **Access denied / WinError 5**, or **Update not installed** with **WinError 32** in the update log. The updater needs permission to write to the install folder, and Windows may also keep that folder locked.
 
+Updates started by 1.3.5 or newer request administrator permission when needed and avoid locking the install folder. When updating an older version to 1.3.5, you may still need this workaround once.
+
 This workaround was confirmed when updating from 1.3.3 to 1.3.4:
 
 1. Close TV Converter completely, including any other open copies.
@@ -27,3 +29,19 @@ This workaround was confirmed when updating from 1.3.3 to 1.3.4:
 After updating, you can close the app and launch it normally.
 
 If it still fails, open `plan.json` in the newest `C:\Program Files\.TVConverter-update-…` folder with Notepad. Select **All files (*.*)** in the Open dialog to see it. The `error` field contains the actual failure reason; include it when [opening an issue](https://github.com/Urnguk/tv_converter/issues).
+
+## Update logs
+
+From 1.3.5, use **Copy details** or **Open log folder** in the update error dialog.
+
+- **Windows:** `logs/updates` inside the app folder. If it is not writable, `%LOCALAPPDATA%/TVConverter/logs/updates`.
+- **Mac:** `~/Library/Logs/TVConverter/updates`.
+- **Linux:** `${XDG_STATE_HOME:-~/.local/state}/tv_converter/logs/updates`.
+
+Reports contain the failing step, error and any captured startup output. Remove private paths before sharing them.
+
+## Shortcut has no icon
+
+On Windows, make a new shortcut to `TVConverter.exe` from the 1.3.5 package. For an existing shortcut, open **Properties → Change Icon** and select `tv_converter.ico` in the app folder.
+
+On Linux, run `./install-desktop.sh` in the extracted folder. This adds an app-menu entry with the icon; keep the folder where it is, or run the script again after moving it. The executable itself may still show a generic file-manager icon.

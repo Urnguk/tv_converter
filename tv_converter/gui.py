@@ -7,7 +7,7 @@ import os
 import sys
 import threading
 from PySide6.QtCore import QObject, QThread, Signal, Slot, Qt, QTimer, QUrl, QSize
-from PySide6.QtGui import QDesktopServices, QFont
+from PySide6.QtGui import QDesktopServices, QFont, QIcon
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QLineEdit, QFileDialog, QListWidget, QListWidgetItem, QCheckBox,
     QComboBox, QTreeWidget, QTreeWidgetItem, QHeaderView, QProgressBar, QMessageBox,
@@ -16,7 +16,9 @@ from .core import (Tools, Runner, Cancelled, ConversionError, probe, default_out
     simple_selection, advanced_selection, make_plans, convert, Selection, LANGUAGES, AudioOptions, AUDIO_BITRATES, SUPPORTED_INPUTS)
 from . import __version__
 from .updates import LATEST_RELEASE_URL, check_for_update
-from .self_update import prepare_update, spawn_helper, report_ready, cleanup_update
+from .self_update import prepare_update, spawn_helper, report_ready, cleanup_update, app_root
+from .windows_update import elevation_required, is_admin, is_windows, run_elevated
+from .update_diagnostics import save_report, error_text
 
 class Worker(QObject):
     progress = Signal(int, str)
@@ -51,6 +53,8 @@ class MainWindow(QMainWindow):
         self.update_worker = None
         self.available_update = None
         self.pending_install = None
+        self.resume_update_version = None
+        self.update_job = False
         self.loading = False
         self.closing = False
         self.logs = []
@@ -199,9 +203,13 @@ class MainWindow(QMainWindow):
         if self.closing:
             return
         self.available_update = update
+        resume = self.resume_update_version
+        self.resume_update_version = None
         if update:
             self.update_button.setText(f'Update {update.version} available')
-            if not silent:
+            if resume == update.version:
+                self.begin_update(update)
+            elif not silent:
                 self.show_update(update)
         elif not silent:
             QMessageBox.information(self, 'Updates',
@@ -219,14 +227,74 @@ class MainWindow(QMainWindow):
         dialog = QMessageBox(self)
         dialog.setWindowTitle('TV Converter update')
         dialog.setText(f'Version {update.version} is available. You have {__version__}.')
-        dialog.setInformativeText('The app will download the update, install it, and restart.')
+        text = 'The app will download the update, install it, and restart.'
+        if is_windows():
+            text += ' Windows may ask for administrator permission if the install folder is protected.'
+        dialog.setInformativeText(text)
         install = dialog.addButton('Install and restart', QMessageBox.ButtonRole.AcceptRole)
         dialog.addButton(QMessageBox.StandardButton.Cancel)
         dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
         dialog.exec()
         if dialog.clickedButton() == install:
-            self.launch(lambda cancel, emit:prepare_update(update, cancel,
-                lambda f,t:emit(int(f*1000),t)), self.update_prepared)
+            self.begin_update(update)
+
+    def begin_update(self, update):
+        try:
+            if elevation_required(app_root()):
+                if is_admin():
+                    raise ConversionError('Windows still denies write access to the install folder, even with administrator rights.')
+                run_elevated(sys.executable, ['--resume-update', update.version], owner=int(self.winId()))
+                self.closing = True
+                self.close()
+                return
+        except Exception as exc:
+            self.show_update_error(str(exc))
+            return
+        self.update_job = True
+        self.launch(lambda cancel, emit:prepare_update(update, cancel,
+            lambda f,t:emit(int(f*1000),t)), self.update_prepared, update_job=True)
+
+    def show_update_error(self, text, report=None):
+        if '\n\nUpdate log: ' in text:
+            text, saved = text.rsplit('\n\nUpdate log: ', 1)
+            report = report or saved
+        if report is None:
+            try:
+                root = app_root()
+            except Exception:
+                root = None
+            report = save_report(root, stage='update error', error=text,
+                plan={'version': self.available_update.version if self.available_update else None})
+        message = QMessageBox(self)
+        message.setWindowTitle('Update not installed')
+        message.setIcon(QMessageBox.Icon.Warning)
+        message.setText(text)
+        message.setStandardButtons(QMessageBox.StandardButton.Ok)
+        def copy_details():
+            details = text
+            if report:
+                try:
+                    details = Path(report).read_text(encoding='utf-8')
+                except OSError:
+                    pass
+            QApplication.clipboard().setText(details)
+        copy = message.addButton('Copy details', QMessageBox.ButtonRole.ActionRole)
+        copy.clicked.connect(copy_details)
+        if report:
+            message.setDetailedText('Update log: '+str(report))
+            folder = message.addButton('Open log folder', QMessageBox.ButtonRole.ActionRole)
+            folder.clicked.connect(lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(report).parent))))
+        message.exec()
+
+    def show_saved_update_error(self, plan_path):
+        try:
+            plan = json.loads(Path(plan_path).read_text(encoding='utf-8'))
+            text = plan.get('error') or 'The update failed before confirming startup.'
+            if plan.get('old_version_kept'):
+                text += '\n\nYour previous version was kept.'
+            self.show_update_error(text, plan.get('report'))
+        except (OSError, ValueError) as exc:
+            self.show_update_error('Could not read the update report: '+str(exc))
 
     @Slot(object)
     def update_prepared(self, plan_path):
@@ -241,15 +309,19 @@ class MainWindow(QMainWindow):
             spawn_helper(self.pending_install)
         except Exception as exc:
             self.pending_install = None
-            QMessageBox.warning(self, 'Could not start updater', str(exc))
+            self.show_update_error(str(exc))
             return
         QApplication.instance().quit()
 
     def update_failed(self, text, silent):
+        try:
+            root = app_root()
+        except Exception:
+            root = None
+        report = save_report(root, stage='checking GitHub for updates', error=text)
+        self.logs.append(error_text(text, report))
         if not silent and not self.closing:
-            QMessageBox.information(self, 'Updates unavailable',
-                'Could not check GitHub for updates. Try again later, or visit:\n' +
-                LATEST_RELEASE_URL + '\n\n' + text[:200])
+            self.show_update_error('Could not check GitHub for updates.\n\n'+text, report)
 
     @Slot()
     def update_finished(self):
@@ -478,8 +550,9 @@ class MainWindow(QMainWindow):
         if n>0:
             self.overrides.pop(str(self.media[n].path),None); self.show_tracks()
 
-    def launch(self,fn,done):
+    def launch(self,fn,done,update_job=False):
         self.job_done = done
+        self.update_job = update_job
         self.cancel_event=threading.Event()
         self.controls.setEnabled(False); self.start.setEnabled(False); self.cancel.setEnabled(True)
         self.queue.setEnabled(False); self.select_all.setEnabled(False); self.clear_all.setEnabled(False)
@@ -506,7 +579,10 @@ class MainWindow(QMainWindow):
             row=self.queue.topLevelItem(i)
             if row.text(1)=='Converting':row.setText(1,'Cancelled' if 'Cancelled' in text else 'Failed')
         if not self.closing and not self.cancel_event.is_set():
-            QMessageBox.warning(self,'Unable to complete',text)
+            if self.update_job:
+                self.show_update_error(text)
+            else:
+                QMessageBox.warning(self,'Unable to complete',text)
 
     @Slot()
     def job_finished(self):
@@ -635,6 +711,15 @@ def main():
     app=QApplication(sys.argv)
     app.setApplicationName('TV Converter');app.setApplicationVersion(__version__)
     app.setOrganizationName('TV Converter')
+    assets = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[1]))/'assets'
+    icon = assets/'tv_converter.png'
+    if not icon.is_file():
+        icon = Path(__file__).resolve().parents[1]/'packaging/tv_converter.png'
+    if icon.is_file():
+        app.setWindowIcon(QIcon(str(icon)))
+    if sys.platform.startswith('linux'):
+        from .desktop import DESKTOP_ID
+        app.setDesktopFileName(DESKTOP_ID)
     try:
         tools=Tools.discover()
     except Exception as exc:
@@ -647,6 +732,7 @@ def main():
         return 0
     window=MainWindow(tools)
     if '--self-test-gui' in sys.argv or '--self-test-update-health' in sys.argv:
+        assert not app.windowIcon().isNull(), 'Packaged app icon is missing'
         assert window.audio_format.count() == 4
         assert window.audio_options().codec == 'ac3'
         window.audio_format.setCurrentIndex(3)
@@ -658,11 +744,18 @@ def main():
         return 0
     window.show()
     if '--update-failed' in sys.argv:
-        QTimer.singleShot(500, lambda:QMessageBox.warning(window, 'Update not installed',
-            'The update could not be installed or failed to start. Your previous version was kept.'))
+        failed_plan = sys.argv[sys.argv.index('--update-failed')+1]
+        QTimer.singleShot(500, lambda:window.show_saved_update_error(failed_plan))
     if '--updated-from' in sys.argv:
         plan_path = sys.argv[sys.argv.index('--updated-from')+1]
         QTimer.singleShot(1000, lambda:report_ready(plan_path))
         QTimer.singleShot(10000, lambda:cleanup_update(plan_path))
-    QTimer.singleShot(2000, lambda:window.check_updates(silent=True))
+    if '--resume-update' in sys.argv:
+        if not is_windows() or not is_admin():
+            window.show_update_error('Administrator permission was not granted. The update was not installed.')
+        else:
+            window.resume_update_version = sys.argv[sys.argv.index('--resume-update')+1]
+            QTimer.singleShot(100, lambda:window.check_updates(silent=False))
+    else:
+        QTimer.singleShot(2000, lambda:window.check_updates(silent=True))
     return app.exec()

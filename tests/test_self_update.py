@@ -9,7 +9,7 @@ import threading
 import unittest
 from unittest.mock import patch, MagicMock
 import zipfile
-from tv_converter import self_update as u
+from tv_converter import self_update as u, update_diagnostics as d
 from tv_converter.updates import Update
 from tv_converter.core import ConversionError
 
@@ -17,6 +17,8 @@ from tv_converter.core import ConversionError
 class SelfUpdateTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name).resolve()
+        logs=patch.object(d,'log_candidates',side_effect=lambda install=None:iter([self.root/'logs']))
+        logs.start();self.addCleanup(logs.stop)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -63,11 +65,43 @@ class SelfUpdateTests(unittest.TestCase):
         def healthy(*args,**kwargs):
             (workspace/'ready.json').write_text(json.dumps({'nonce':plan['nonce'],'version':plan['version']}))
             process=MagicMock();process.poll.return_value=None;return process
-        with patch.object(u.subprocess,'Popen',side_effect=healthy):
-            self.assertEqual(u.apply_update(path),0)
+        previous=Path.cwd()
+        try:
+            os.chdir(install)
+            with patch.object(u.subprocess,'Popen',side_effect=healthy) as start:
+                self.assertEqual(u.apply_update(path),0)
+                self.assertEqual(start.call_args.kwargs['cwd'],str(install.parent))
+        finally:
+            os.chdir(previous)
         self.assertEqual(u.executable_in(install).read_bytes(),b'new app')
         self.assertFalse((workspace/'backup').exists())
         self.assertEqual(json.loads(path.read_text())['state'],'complete')
+
+    def test_helper_starts_outside_the_installed_app(self):
+        install=self.install_tree()
+        workspace=Path(tempfile.mkdtemp(prefix='.TVConverter-update-',dir=self.root))
+        new=workspace/'new'/install.name;shutil.copytree(install,new)
+        path=u.make_plan(install,new,workspace,self_test=True)
+        with patch.object(u.subprocess,'Popen') as launch:
+            u.spawn_helper(path)
+        self.assertEqual(Path(launch.call_args.kwargs['cwd']),workspace)
+        self.assertFalse(workspace.is_relative_to(install))
+
+    def test_windows_update_preserves_local_logs(self):
+        install=self.install_tree()
+        logs=install/'logs/updates';logs.mkdir(parents=True)
+        (logs/'previous.json').write_text('previous error')
+        workspace=Path(tempfile.mkdtemp(prefix='.TVConverter-update-',dir=self.root))
+        new=workspace/'new'/install.name;new.mkdir(parents=True)
+        exe=u.executable_in(new);exe.parent.mkdir(parents=True,exist_ok=True);exe.write_bytes(b'new')
+        path=u.make_plan(install,new,workspace,self_test=True)
+        plan=json.loads(path.read_text());plan['parent_pid']=0;path.write_text(json.dumps(plan))
+        def healthy(*args,**kwargs):
+            (workspace/'ready.json').write_text(json.dumps({'nonce':plan['nonce'],'version':plan['version']}))
+            process=MagicMock();process.poll.return_value=None;return process
+        with patch.object(u,'is_windows',return_value=True),patch.object(u.subprocess,'Popen',side_effect=healthy):
+            self.assertEqual(u.apply_update(path),0)
+        self.assertEqual((logs/'previous.json').read_text(),'previous error')
 
     def test_failed_start_restores_original_app(self):
         install=self.install_tree()
@@ -80,7 +114,12 @@ class SelfUpdateTests(unittest.TestCase):
         with patch.object(u.subprocess,'Popen',return_value=process):
             self.assertEqual(u.apply_update(path),1)
         self.assertEqual(u.executable_in(install).read_bytes(),b'old app')
-        self.assertEqual(json.loads(path.read_text())['state'],'failed')
+        failed=json.loads(path.read_text())
+        self.assertEqual(failed['state'],'failed')
+        self.assertTrue(failed['old_version_kept'])
+        report=json.loads(Path(failed['report']).read_text())
+        self.assertIn('exited before confirming startup',report['error'])
+        self.assertIn('previous version restored',report['steps'])
 
     def test_valid_download_stages_package_without_replacing_app(self):
         install=self.install_tree()

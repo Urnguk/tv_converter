@@ -16,7 +16,7 @@ For common problems and workarounds, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md
 
 - **Mac:** choose Apple Silicon (`arm64`) or Intel (`x86_64`), unzip and drag `TVConverter.app` into Applications. Requires macOS 26+.
 - **Windows:** unzip and run `TVConverter.exe`. Keep the whole folder, including `_internal`.
-- **Linux:** extract and run `TVConverter/TVConverter`. Keep the whole folder. Built for x86_64 Linux with glibc 2.35+ (Ubuntu 22.04+).
+- **Linux:** extract and run `TVConverter/TVConverter`. Keep the whole folder. Run `./install-desktop.sh` from that folder to add it to your app menu with its icon. Built for x86_64 Linux with glibc 2.35+ (Ubuntu 22.04+).
 
 Python and the media tools are included. macOS/Windows may warn about an unknown developer.
 
@@ -35,7 +35,9 @@ Video isn't converted. If the TV doesn't support the original video codec, chang
 
 ## Updates
 
-The app checks GitHub at startup. Choose **Install and restart** to download, verify and install an update inside the app. It keeps the old version until the new one starts successfully. Finish any conversion first; the app's folder needs to be writable.
+The app checks GitHub at startup. Choose **Install and restart** to download, verify and install an update inside the app. It keeps the old version until the new one starts successfully. Finish any conversion first. From 1.3.5, Windows asks for administrator permission when the app is in a protected folder such as Program Files. After that update, close and reopen it normally.
+
+If an update fails, the dialog shows the actual error and offers **Copy details** and **Open log folder**. Logs stay on your computer. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md) for their locations and the workaround for older Windows versions.
 
 Installing is manual if you're coming from a version older than 1.3. From 1.3 onward, use **Check for updates** inside the app.
 

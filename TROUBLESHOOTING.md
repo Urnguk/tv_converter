@@ -30,6 +30,14 @@ After updating, you can close the app and launch it normally.
 
 If it still fails, open `plan.json` in the newest `C:\Program Files\.TVConverter-update-…` folder with Notepad. Select **All files (*.*)** in the Open dialog to see it. The `error` field contains the actual failure reason; include it when [opening an issue](https://github.com/Urnguk/tv_converter/issues).
 
+If the update finishes but the app folder or shortcut says **Access denied**, open **Command Prompt → Run as administrator** again and run:
+
+```cmd
+icacls "C:\Program Files\TVConverter" /reset /T /C
+```
+
+Adjust the path if needed, then open the app normally. This restored folder and shortcut access in the reported case. The earlier admin workaround may have contributed to the restricted permissions; the exact cause is still unconfirmed.
+
 ## Update logs
 
 From 1.3.5, use **Copy details** or **Open log folder** in the update error dialog.

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from tv_converter import update_diagnostics as d, windows_update as w
-from tv_converter.desktop import install_shortcut
+from tv_converter.desktop import install_shortcut, escape_value
 
 
 class UpdateDiagnosticsTests(unittest.TestCase):
@@ -59,5 +59,5 @@ class UpdateDiagnosticsTests(unittest.TestCase):
             text=path.read_text(encoding='utf-8')
             self.assertIn('Name=TV Converter',text)
             self.assertIn('%%',text)
-            self.assertIn('Icon='+str(root/'tv_converter.png'),text)
+            self.assertIn('Icon='+escape_value(root/'tv_converter.png'),text)
             self.assertEqual(path.parent,base/'data/applications')

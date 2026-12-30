@@ -60,6 +60,10 @@ class ServerApplicationTests(unittest.TestCase):
     def test_invalid_password_stays_in_settings_window(self):
         self.window.password.setText('short');self.window.start_server()
         self.assertIsNone(self.window.runtime);self.assertIn('12 characters',self.window.notice.text());self.assertTrue(self.window.start.isEnabled())
+    def test_save_keeps_password_without_starting_server(self):
+        self.window.password.setText('saved-test-password');self.window.save_settings()
+        self.assertIsNone(self.window.runtime)
+        self.assertEqual((self.state/'password.txt').read_text().strip(),'saved-test-password')
     def test_normal_filesystem_browsing_without_preselected_roots(self):
         self.window.start_server();queue=self.window.runtime.queue
         self.assertTrue(queue.browse()['roots']);media=Path(self.temp.name)/'different-job-folder';media.mkdir()

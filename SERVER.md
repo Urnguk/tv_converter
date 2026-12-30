@@ -37,10 +37,10 @@ Use the web interface on a trusted network. For remote access, use a VPN; do not
 For computers without a graphical desktop:
 
 ```sh
-TVConverterServer --headless --host 0.0.0.0 --port 8686
+TVConverterServer --headless --host 0.0.0.0 --port 8686 --state /path/to/settings
 ```
 
-The console prints the password file's location. Optional `--root` arguments restrict which folders are accessible. `--state /path/to/settings` changes where settings, logs and the queue are stored. Keep media and settings outside the application folder.
+Choose a writable settings folder for `--state`. Read its `password.txt` file for the sign-in password. Optional `--root` arguments restrict which folders are accessible. Keep media and settings outside the application folder.
 
 Windows ARM64 requires Windows 11 ARM; bundled media tools use x64 emulation.
 

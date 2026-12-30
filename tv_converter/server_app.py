@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QApplication,QCheckBox,QFormLayout,QGroupBox,QHBo
     QSystemTrayIcon,QTreeWidget,QTreeWidgetItem,QVBoxLayout,QWidget)
 from . import __version__
 from .server import state_directory
-from .server_runtime import Settings,Runtime,password_for,confirm_startup
+from .server_runtime import Settings,Runtime,password_for,confirm_startup,private_write
 
 
 def login_startup(enabled,state):
@@ -51,11 +51,17 @@ def login_startup(enabled,state):
 
 def network_addresses(port):
     values=[]
-    for address in QNetworkInterface.allAddresses():
-        if address.protocol()==QAbstractSocket.NetworkLayerProtocol.IPv4Protocol and not address.isLoopback():
+    flags=QNetworkInterface.InterfaceFlag
+    for interface in QNetworkInterface.allInterfaces():
+        status=interface.flags()
+        if not (status & flags.IsUp and status & flags.IsRunning) or status & flags.IsLoopBack:continue
+        priority=0 if interface.type().name in ('Ethernet','Wifi') else 1
+        for entry in interface.addressEntries():
+            address=entry.ip()
+            if address.protocol()!=QAbstractSocket.NetworkLayerProtocol.IPv4Protocol or address.isLoopback():continue
             value=address.toString()
-            if value and value!='0.0.0.0':values.append(f'http://{value}:{port}')
-    return sorted(set(values))
+            if value and value!='0.0.0.0':values.append((2 if value.startswith('169.254.') else priority,f'http://{value}:{port}'))
+    return list(dict.fromkeys(url for _,url in sorted(values)))
 
 
 class Window(QMainWindow):
@@ -127,7 +133,9 @@ class Window(QMainWindow):
 
     def save_settings(self):
         try:
-            settings=self.settings();self.apply_login_setting(settings);settings.save(self.state);self.notice.setText('Settings saved.')
+            settings=self.settings()
+            if len(self.password.text())<12:raise ValueError('Use a password of at least 12 characters.')
+            self.apply_login_setting(settings);private_write(self.state/'password.txt',self.password.text()+'\n');settings.save(self.state);self.notice.setText('Settings saved.')
         except Exception as exc:self.notice.setText(str(exc))
 
     def apply_login_setting(self,settings):

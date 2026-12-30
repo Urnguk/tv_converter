@@ -15,7 +15,7 @@ Version changes are in [CHANGELOG.md](CHANGELOG.md).
 For common problems and workarounds, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
 
 - **Mac:** choose Apple Silicon (`arm64`) or Intel (`x86_64`), unzip and drag `TVConverter.app` into Applications. Requires macOS 26+.
-- **Windows:** unzip and run `TVConverter.exe`. Keep the whole folder, including `_internal`.
+- **Windows:** choose `x86_64` for Intel/AMD or `arm64` for Windows 11 ARM, unzip and run `TVConverter.exe`. Keep the whole folder, including `_internal`.
 - **Linux:** extract and run `TVConverter/TVConverter`. Keep the whole folder. Run `./install-desktop.sh` from that folder to add it to your app menu with its icon. Built for x86_64 Linux with glibc 2.35+ (Ubuntu 22.04+).
 
 Python and the media tools are included. macOS/Windows may warn about an unknown developer.

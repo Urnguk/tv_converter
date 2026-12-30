@@ -31,8 +31,7 @@ if os.name=='nt':
 if sys.platform=='darwin':
     args+=['--target-architecture','arm64' if os.uname().machine=='arm64' else 'x86_64']
 if a.server:
-    marker=a.work.resolve()/'server-mode';marker.write_text('server')
-    args+=['--add-data',str(marker)+os.pathsep+'.','--add-data',str(ROOT/'tv_converter/web')+os.pathsep+'tv_converter/web', '--exclude-module','PySide6', '--exclude-module','shiboken6']
+    args+=['--add-data',str(ROOT/'tv_converter/web')+os.pathsep+'tv_converter/web', '--exclude-module','PySide6', '--exclude-module','shiboken6']
 icon=ROOT/'packaging'/'tv_converter.icns'
 if sys.platform=='darwin' and icon.exists():args+=['--icon',str(icon)]
 if os.name=='nt':args+=['--icon',str(ROOT/'packaging/tv_converter.ico')]

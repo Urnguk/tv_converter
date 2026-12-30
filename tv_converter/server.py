@@ -27,7 +27,7 @@ def state_directory():
 
 class Queue:
     def __init__(self, state, roots, tools, *, start=True):
-        self.state=Path(state);self.state.mkdir(parents=True,exist_ok=True)
+        self.state=Path(state);self.state.mkdir(mode=0o700,parents=True,exist_ok=True)
         self.roots=[Path(p).expanduser().resolve(strict=True) for p in roots]
         if not self.roots or any(not p.is_dir() for p in self.roots):raise ValueError('Choose existing media roots.')
         self.instance_file=(self.state/'server.lock').open('a+b')
@@ -237,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.sessions={k:v for k,v in self.server.sessions.items() if v>time.time()}
                     token=secrets.token_urlsafe(32);self.server.sessions[token]=time.time()+43200
                 self.send_response(200);self.send_header('Set-Cookie','tv_session='+token+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200')
-                self.send_header('Content-Length','2');self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{}');return
+                self.send_header('Cache-Control','no-store');self.send_header('Content-Length','2');self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{}');return
             if not self.authenticated():return self.send(401,{'error':'Sign in first.'})
             q=self.server.queue
             if path=='/api/logout':
@@ -296,7 +296,7 @@ def main(argv=None):
     p.add_argument('--updated-from',help=argparse.SUPPRESS)
     p.add_argument('--update-failed',help=argparse.SUPPRESS)
     a=p.parse_args(argv)
-    a.state.mkdir(parents=True,exist_ok=True)
+    a.state.mkdir(mode=0o700,parents=True,exist_ok=True)
     password_file=a.password_file or a.state/'password.txt'
     if not password_file.exists():
         password_file.parent.mkdir(parents=True,exist_ok=True)

@@ -2,9 +2,10 @@
 import argparse,json,os
 from pathlib import Path
 import socket,subprocess,tempfile,time,sys
-from urllib.request import Request,urlopen
+from urllib.request import Request,build_opener,ProxyHandler
 from urllib.error import URLError,HTTPError
 p=argparse.ArgumentParser();p.add_argument('--dist',type=Path,required=True);a=p.parse_args()
+urlopen=build_opener(ProxyHandler({})).open  # Local tests must not use a system/PAC proxy.
 with tempfile.TemporaryDirectory() as temp:
     root=Path(temp);password=root/'password';password.write_text('native-server-test-password')
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
@@ -15,7 +16,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert json.loads(gui_report.read_text())['roots'] is None, 'GUI must not require initial folders'
     print('Packaged server GUI starts without folders and binds its GUI-selected port.')
     with (root/'console.log').open('wb') as log:
-        process=subprocess.Popen([str(exe),'--root',str(root),'--state',str(root/'state'),'--port',str(port),'--password-file',str(password)],stdout=log,stderr=subprocess.STDOUT)
+        process=subprocess.Popen([str(exe),'--headless','--root',str(root),'--state',str(root/'state'),'--port',str(port),'--password-file',str(password)],stdout=log,stderr=subprocess.STDOUT)
         try:
             deadline=time.monotonic()+30;base=f'http://127.0.0.1:{port}'
             while True:
@@ -23,7 +24,9 @@ with tempfile.TemporaryDirectory() as temp:
                     with urlopen(base,timeout=1) as r:assert b'TV Converter' in r.read()
                     break
                 except URLError:
-                    if time.monotonic()>deadline or process.poll() is not None:raise RuntimeError((root/'console.log').read_text())
+                    if time.monotonic()>deadline or process.poll() is not None:
+                        error=root/'state/startup-error.log'
+                        raise RuntimeError(f'Server did not listen on {base}; exit={process.poll()}\n'+(root/'console.log').read_text()+(error.read_text() if error.exists() else ''))
                     time.sleep(.1)
             req=Request(base+'/api/login',data=json.dumps({'password':'native-server-test-password'}).encode(),headers={'Content-Type':'application/json'})
             with urlopen(req) as r:cookie=r.headers['Set-Cookie'].split(';')[0]

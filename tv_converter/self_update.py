@@ -53,6 +53,7 @@ def executable_in(root):
         if root.name==APP_NAME+'.app':return root/'Contents/MacOS'/APP_NAME
         embedded=root/(APP_NAME+'.app')/'Contents/MacOS'/APP_NAME
         if APP_NAME=='TVConverterServer' and embedded.is_file():return embedded
+        if APP_NAME=='TVConverterServer':return root/APP_NAME
         if APP_NAME!='TVConverterServer':return root/'Contents/MacOS'/APP_NAME
     return root/(APP_NAME + ('.exe' if os.name == 'nt' else ''))
 

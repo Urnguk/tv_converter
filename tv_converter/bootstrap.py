@@ -60,7 +60,23 @@ def main(server=False):
             from tv_converter.server import main as launch
         else:
             from tv_converter.server_app import main as launch
-        return launch(arguments)
+        try:return launch(arguments)
+        except Exception:
+            import traceback
+            from pathlib import Path
+            from tv_converter.server import state_directory,installation_directory
+            from tv_converter.server_runtime import private_write
+            state=state_directory()
+            for n,arg in enumerate(arguments):
+                if arg=='--state' and n+1<len(arguments):state=Path(arguments[n+1]).expanduser().resolve()
+                elif arg.startswith('--state='):state=Path(arg.split('=',1)[1]).expanduser().resolve()
+            install=installation_directory()
+            if install and (state==install or state.is_relative_to(install)):state=state_directory()
+            text=traceback.format_exc()
+            try:private_write(state/'startup-error.log',text)
+            except OSError:pass
+            if sys.stderr:sys.stderr.write(text)
+            return 1
     from tv_converter.gui import main as launch
     return launch()
 

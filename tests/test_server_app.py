@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QCoreApplication,QEvent
 from tv_converter.core import Tools
 from tv_converter.server_app import Window
 from tv_converter.server_runtime import Settings,Runtime
@@ -27,8 +28,7 @@ class ServerApplicationTests(unittest.TestCase):
         self.window=Window(self.state,tools=self.tools,auto_start=False)
         self.window.lan.setChecked(False);self.window.port.setValue(available_port())
     def tearDown(self):
-        if self.window.runtime:self.window.runtime.stop();self.window.runtime=None
-        self.window.timer.stop();self.window.tray.hide();self.window.close();self.window.deleteLater();self.app.processEvents();self.temp.cleanup()
+        self.window.dispose();self.window.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete);self.app.processEvents();self.temp.cleanup()
     def test_first_run_needs_no_folders_and_uses_gui_port(self):
         port=self.window.port.value();self.window.start_server()
         self.assertIsNotNone(self.window.runtime,self.window.notice.text())
@@ -50,8 +50,7 @@ class ServerApplicationTests(unittest.TestCase):
         try:
             self.app.processEvents();self.assertIsNotNone(other.runtime,other.notice.text());self.assertEqual(other.runtime.http.server_port,port)
         finally:
-            if other.runtime:other.runtime.stop();other.runtime=None
-            other.timer.stop();other.tray.hide();other.close();other.deleteLater();self.app.processEvents()
+            other.dispose();other.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete);self.app.processEvents()
     def test_stop_releases_port_without_blocking_qt(self):
         self.window.start_server();port=self.window.port.value();self.window.stop_server()
         deadline=time.monotonic()+3
@@ -71,6 +70,18 @@ class ServerApplicationTests(unittest.TestCase):
         self.assertNotIn(self.window.password.text(),raw)
         self.assertEqual((self.state/'password.txt').read_text().strip(),self.window.password.text())
         if os.name!='nt':self.assertEqual((self.state/'password.txt').stat().st_mode & 0o777,0o600)
+    def test_repeated_window_start_stop_and_cleanup(self):
+        for n in range(20):
+            other=Window(Path(self.temp.name)/str(n),tools=self.tools,auto_start=False)
+            try:
+                other.lan.setChecked(False);other.port.setValue(available_port());other.start_server()
+                self.assertIsNotNone(other.runtime,other.notice.text())
+                other.stop_server()
+                deadline=time.monotonic()+3
+                while other.runtime and time.monotonic()<deadline:other.refresh();self.app.processEvents();time.sleep(.005)
+                self.assertIsNone(other.runtime)
+            finally:
+                other.dispose();other.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete);self.app.processEvents()
 
 
 class ServerSettingsTests(unittest.TestCase):

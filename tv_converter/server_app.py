@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 from PySide6.QtCore import QLockFile, QTimer, Qt, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QIcon
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QKeySequence
 from PySide6.QtNetwork import QAbstractSocket, QLocalServer, QLocalSocket, QNetworkInterface
 from PySide6.QtWidgets import (QApplication,QCheckBox,QFormLayout,QGroupBox,QHBoxLayout,
     QLabel,QLineEdit,QMainWindow,QMenu,QMessageBox,QPlainTextEdit,QPushButton,QSpinBox,
@@ -97,9 +97,9 @@ class Window(QMainWindow):
         logs=QPushButton('Open logs / settings folder');logs.clicked.connect(lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.state))));layout.addWidget(logs)
         self.tray=QSystemTrayIcon(QApplication.windowIcon(),self);self.tray.setToolTip('TV Converter Server')
         menu=QMenu(self);show=menu.addAction('Show server');show.triggered.connect(self.show_window)
-        web=menu.addAction('Open web interface');web.triggered.connect(self.open_browser);menu.addSeparator();quit_action=menu.addAction('Quit');quit_action.triggered.connect(self.request_quit)
+        web=menu.addAction('Open web interface');web.triggered.connect(self.open_browser);menu.addSeparator();tray_quit=menu.addAction('Quit');tray_quit.setMenuRole(QAction.MenuRole.NoRole);tray_quit.triggered.connect(self.request_quit)
         self.tray.setContextMenu(menu);self.tray.activated.connect(lambda reason:self.show_window() if reason==QSystemTrayIcon.ActivationReason.Trigger else None)
-        app_menu=self.menuBar().addMenu('Server');app_menu.addAction(quit_action)
+        app_menu=self.menuBar().addMenu('Server');quit_action=app_menu.addAction('Quit');quit_action.setMenuRole(QAction.MenuRole.QuitRole);quit_action.setShortcut(QKeySequence.StandardKey.Quit);quit_action.triggered.connect(self.request_quit)
         if sys.platform.startswith('linux') and getattr(sys,'frozen',False):
             shortcut=app_menu.addAction('Add to application menu')
             def install_shortcut():
@@ -156,6 +156,7 @@ class Window(QMainWindow):
     def refresh(self):
         runtime=self.runtime
         if runtime and runtime.done.is_set():
+            runtime.thread.join()
             self.pending_install=runtime.http.pending_install
             error=runtime.error;self.runtime=None;self.stopping=False
             if error:self.notice.setText(error)
@@ -211,6 +212,11 @@ class Window(QMainWindow):
         if self.runtime:self.request_quit();event.ignore()
         else:event.accept()
 
+    def dispose(self):
+        self.timer.stop();self.timer.timeout.disconnect();self.tray.hide()
+        if self.runtime:self.runtime.stop();self.runtime=None
+        self.quitting=True;self.close()
+
 
 def confirm_startup_dummy(path):
     from .self_update import report_ready,cleanup_update
@@ -251,7 +257,7 @@ def main(argv=None):
             QTimer.singleShot(250,window.request_quit)
         QTimer.singleShot(0,verify)
     result=app.exec()
-    if window.runtime:window.runtime.stop()
+    window.dispose()
     receiver.close();lock.unlock()
     if temporary:temporary.cleanup()
     if window.pending_install:

@@ -27,7 +27,12 @@ args=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--console' if a
       '--specpath',str(a.work.resolve()),'--paths',str(ROOT),
       '--osx-bundle-identifier','local.tvconverter.desktop']
 if os.name=='nt':
-    args+=['--version-file',str(ROOT/'packaging'/'version_windows.txt')]
+    version_resource=ROOT/'packaging'/'version_windows.txt'
+    if a.server:
+        server_version=a.work.resolve()/'version_windows_server.txt'
+        server_version.write_text(version_resource.read_text().replace('TV Converter','TV Converter Server').replace('TVConverter.exe','TVConverterServer.exe').replace('tv_converter_','tv_converter_server_'))
+        version_resource=server_version
+    args+=['--version-file',str(version_resource)]
 if sys.platform=='darwin':
     args+=['--target-architecture','arm64' if os.uname().machine=='arm64' else 'x86_64']
 if a.server:

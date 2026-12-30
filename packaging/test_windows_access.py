@@ -12,9 +12,18 @@ with tempfile.TemporaryDirectory() as temp:
     (new/'_internal').mkdir();child=new/'_internal/library.dll';child.write_bytes(b'test')
     subprocess.run(['icacls',str(old),'/grant','*S-1-5-32-545:(OI)(CI)(RX)'],check=True,capture_output=True)
     restore_install_access(new,old)
-    # Check the well-known Users SID instead of localized group names.
-    script="$a=Get-Acl -LiteralPath $env:TV_ACL_TEST_PATH; $a.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value + ' ' + $_.FileSystemRights + ' ' + $_.AccessControlType }"
+    # Read the rules directly, without PowerShell's extended Access property
+    # or localized names. Terminate on errors so an empty result cannot hide one.
+    script="""
+$ErrorActionPreference = 'Stop'
+$acl = Get-Acl -LiteralPath $env:TV_ACL_TEST_PATH
+$acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
+    ForEach-Object { '{0}|{1}|{2}' -f $_.IdentityReference.Value, [int]$_.FileSystemRights, [int]$_.AccessControlType }
+"""
     for path in [new,child]:
-        result=subprocess.run(['powershell','-NoProfile','-Command',script],env=dict(os.environ,TV_ACL_TEST_PATH=str(path)),check=True,capture_output=True,text=True)
-        assert any('S-1-5-32-545' in line and 'ReadAndExecute' in line and 'Allow' in line for line in result.stdout.splitlines()),result.stdout
+        result=subprocess.run(['powershell','-NoProfile','-NonInteractive','-Command',script],env=dict(os.environ,TV_ACL_TEST_PATH=str(path)),capture_output=True,text=True)
+        assert result.returncode == 0, f'{path}: {result.stdout}\n{result.stderr}'
+        rules=[line.strip().split('|') for line in result.stdout.splitlines() if line.strip()]
+        read_execute=0x200A9
+        assert any(len(rule)==3 and rule[0]=='S-1-5-32-545' and int(rule[1]) & read_execute == read_execute and rule[2]=='0' for rule in rules),f'{path}: {result.stdout}\n{result.stderr}'
     print('Installation folder and child files retain normal Users read/execute permissions.')

@@ -320,6 +320,9 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def update_finished(self):
+        # A queued finished signal can arrive before emit() returns on the producer.
+        # Join the already-finishing Python thread before deleting its signal object.
+        if self.update_thread is not None:self.update_thread.join()
         self.update_thread = None
         self.update_worker.deleteLater()
         self.update_worker = None
@@ -579,6 +582,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def job_finished(self):
+        if self.thread is not None:self.thread.join()
         self.worker.deleteLater()
         self.thread=None; self.worker=None
         self.job_done=None

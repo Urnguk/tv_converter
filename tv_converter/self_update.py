@@ -127,11 +127,16 @@ def _safe_link(destination, target, link):
 
 
 def restart_arguments():
-    if '--root' not in sys.argv:return []
+    if not any(a == '--root' or a.startswith('--root=') for a in sys.argv[1:]):return []
     values=iter(sys.argv[1:]);result=[]
+    paths={'--root','--state','--password-file'}
     for value in values:
         if value in ('--updated-from','--update-failed'):
             next(values,None)
+        elif value in paths:
+            result.extend([value,str(Path(next(values)).expanduser().resolve())])
+        elif value.split('=',1)[0] in paths and '=' in value:
+            key,path=value.split('=',1);result.append(key+'='+str(Path(path).expanduser().resolve()))
         else:result.append(value)
     return result
 

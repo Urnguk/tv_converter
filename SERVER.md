@@ -17,13 +17,13 @@ Open `http://SERVER-IP:8686` from your Mac. The console prints the password file
 
 The process must stay running; closing its console stops the server. To start it automatically, create a Windows Task Scheduler task for the same executable and arguments under your normal user account, triggered at startup/logon. Set the working directory to its containing folder. No administrator rights are needed for a user-owned installation and writable media folders.
 
-## Linux server
+## Linux / Mac server
 
 ```sh
 ./TVConverterServer --host 0.0.0.0 --root /srv/media
 ```
 
-State, logs and the password file default to `${XDG_STATE_HOME:-~/.local/state}/tv_converter/server`. Use a systemd user service or another process manager to keep the same command running after login. `--state /path/to/state` changes the state directory on any platform. Keep it outside the application folder so updates preserve your queue and password.
+On Mac, state is in `~/Library/Application Support/TVConverter/server`. On Linux, state, logs and the password file default to `${XDG_STATE_HOME:-~/.local/state}/tv_converter/server`. Use a systemd user service or another process manager to keep the same command running after login. `--state /path/to/state` changes the state directory on any platform. Keep it outside the application folder so updates preserve your queue and password.
 
 ## Using it
 

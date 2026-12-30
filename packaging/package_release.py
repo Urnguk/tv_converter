@@ -22,9 +22,9 @@ name = 'TVConverterServer' if a.server else 'TVConverter'
 extension = '.tar.gz' if a.platform.startswith('linux') else '.zip'
 profile='server_' if a.server else ''
 archive = a.output/f'tv_converter_{profile}{__version__}_{a.platform}{extension}'
-if a.platform.startswith('macos') and not a.server:
+if a.platform.startswith('macos'):
     subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',
-                    str(a.dist/(name+'.app')),str(archive)], check=True)
+                    str(a.dist/(name if a.server else name+'.app')),str(archive)], check=True)
 else:
     folder = a.dist/name
     shutil.copy2(ROOT/'README.md',folder/'README.md')

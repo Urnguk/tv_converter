@@ -24,6 +24,11 @@ class SelfUpdateTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_server_restart_keeps_absolute_paths_and_drops_stale_update_flags(self):
+        with patch.object(u.sys,'argv',['server','--root=movies','--state','state','--port','8686','--updated-from','old-plan']):
+            args=u.restart_arguments()
+        self.assertEqual(args,['--root='+str(Path('movies').resolve()),'--state',str(Path('state').resolve()),'--port','8686'])
+
     def install_tree(self):
         name='TVConverter.app' if u.sys.platform=='darwin' else 'TVConverter'
         install=self.root/name;exe=u.executable_in(install)

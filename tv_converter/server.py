@@ -63,7 +63,7 @@ class Queue:
             self.instance_file.close()
             raise ValueError('Another server is already using this state folder.')
         self.tools=tools;self.lock=threading.RLock();self.wake=threading.Event();self.stopping=threading.Event()
-        self.cancel=threading.Event();self.active=None;self.switch_active=None;self.media_cache={}
+        self.cancel=threading.Event();self.active=None;self.switch_active=None;self.media_cache={};self.closed=False
         self.db=sqlite3.connect(self.state/'queue.sqlite3',check_same_thread=False)
         self.db.row_factory=sqlite3.Row
         self.db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, name TEXT, state TEXT, progress REAL, message TEXT, payload TEXT, created REAL)')
@@ -160,6 +160,7 @@ class Queue:
         destinations=[str(p.output).casefold() for p in plans]
         if len(set(destinations))!=len(destinations):raise ValueError('Input filenames would produce the same output name.')
         with self.lock:
+            if self.closed:raise ValueError('Server is stopped.')
             existing=[json.loads(r[0])['output'].casefold() for r in self.db.execute("SELECT payload FROM jobs WHERE state IN ('queued','running')")]
             if any(p in existing for p in destinations):raise ValueError('An output is already queued.')
             ids=[]
@@ -173,21 +174,25 @@ class Queue:
 
     def jobs(self):
         with self.lock:
+            if self.closed:return []
             rows=self.db.execute("SELECT id,name,state,progress,message,created,payload FROM jobs ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,position,created").fetchall()
             return [dict((k,r[k]) for k in ('id','name','state','progress','message','created'))|{'output':json.loads(r['payload'])['output'],'size':json.loads(r['payload'])['media']['size']} for r in rows]
 
     def update(self, identifier, **values):
         with self.lock:
+            if self.closed:raise ValueError('Server is stopped.')
             self.db.execute('UPDATE jobs SET '+','.join(k+'=?' for k in values)+' WHERE id=?',(*values.values(),identifier));self.db.commit()
 
     def details(self, identifier):
         with self.lock:
+            if self.closed:raise ValueError('Server is stopped.')
             row=self.db.execute('SELECT payload FROM jobs WHERE id=?',(identifier,)).fetchone()
             if not row:raise ValueError('Job not found.')
             data=json.loads(row[0]);data['media']['modified_ns']=str(data['media']['modified_ns']);return data
 
     def edit(self, identifier, payload):
         with self.lock:
+            if self.closed:raise ValueError('Server is stopped.')
             row=self.db.execute('SELECT state,payload FROM jobs WHERE id=?',(identifier,)).fetchone()
             if not row or row[0]!='queued':raise ValueError('Only queued jobs can be edited. Pause the queue first.')
             old=json.loads(row[1]);entry=payload['files'][0]
@@ -203,6 +208,7 @@ class Queue:
 
     def control(self, action, ids=()):
         with self.lock:
+            if self.closed:raise ValueError('Server is stopped.')
             if action in ('pause','resume'):
                 self.paused=action=='pause'
                 self.db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',('paused','1' if self.paused else '0'))
@@ -276,7 +282,9 @@ class Queue:
         self.stopping.set();self.cancel.set();self.wake.set()
         if self.thread.is_alive():self.thread.join(30)
         if self.thread.is_alive():raise RuntimeError('Conversion worker has not stopped yet.')
-        self.db.close();self.instance_file.close()
+        with self.lock:
+            if not self.closed:
+                self.db.close();self.instance_file.close();self.closed=True
 
 
 class Handler(BaseHTTPRequestHandler):

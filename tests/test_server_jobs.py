@@ -65,6 +65,19 @@ class ServerQueueTests(unittest.TestCase):
     def test_invalid_moves_are_rejected(self):
         with self.assertRaisesRegex(ValueError,'Select queued'):self.q.control('next',['missing'])
         with self.assertRaisesRegex(ValueError,'Select one'):self.q.control('switch',self.ids[:2])
+    def test_database_close_cannot_race_with_gui_job_reads(self):
+        closing=threading.Event();release=threading.Event();read_done=threading.Event();values=[]
+        connection=self.q.db
+        class Connection:
+            def __getattr__(self,name):return getattr(connection,name)
+            def close(self):closing.set();release.wait(3);connection.close()
+        self.q.db=Connection()
+        closer=threading.Thread(target=self.q.close);closer.start();self.assertTrue(closing.wait(2))
+        def read():values.append(self.q.jobs());read_done.set()
+        reader=threading.Thread(target=read);reader.start()
+        try:self.assertFalse(read_done.wait(.05),'GUI read entered a database being closed')
+        finally:release.set();closer.join(3);reader.join(3)
+        self.assertEqual(values,[[]]);self.assertTrue(self.q.closed)
 
 
 class QueueMigrationTests(unittest.TestCase):

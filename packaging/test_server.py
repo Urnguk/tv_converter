@@ -1,14 +1,19 @@
 """Smoke-test a frozen headless server, including authentication and static assets."""
 import argparse,json,os
 from pathlib import Path
-import socket,subprocess,tempfile,time
+import socket,subprocess,tempfile,time,sys
 from urllib.request import Request,urlopen
 from urllib.error import URLError,HTTPError
 p=argparse.ArgumentParser();p.add_argument('--dist',type=Path,required=True);a=p.parse_args()
 with tempfile.TemporaryDirectory() as temp:
     root=Path(temp);password=root/'password';password.write_text('native-server-test-password')
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
-    exe=a.dist.resolve()/'TVConverterServer'/('TVConverterServer.exe' if os.name=='nt' else 'TVConverterServer')
+    exe=(a.dist.resolve()/'TVConverterServer.app/Contents/MacOS/TVConverterServer' if sys.platform=='darwin' else a.dist.resolve()/'TVConverterServer'/('TVConverterServer.exe' if os.name=='nt' else 'TVConverterServer'))
+    gui_report=root/'gui.json'
+    result=subprocess.run([str(exe),'--self-test-server-gui',str(gui_report)],timeout=30)
+    assert result.returncode==0 and json.loads(gui_report.read_text())['gui'], 'Server GUI did not start'
+    assert json.loads(gui_report.read_text())['roots'] is None, 'GUI must not require initial folders'
+    print('Packaged server GUI starts without folders and binds its GUI-selected port.')
     with (root/'console.log').open('wb') as log:
         process=subprocess.Popen([str(exe),'--root',str(root),'--state',str(root/'state'),'--port',str(port),'--password-file',str(password)],stdout=log,stderr=subprocess.STDOUT)
         try:

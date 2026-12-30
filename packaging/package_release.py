@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,8 +24,18 @@ extension = '.tar.gz' if a.platform.startswith('linux') else '.zip'
 profile='server_' if a.server else ''
 archive = a.output/f'tv_converter_{profile}{__version__}_{a.platform}{extension}'
 if a.platform.startswith('macos'):
-    subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',
-                    str(a.dist/(name if a.server else name+'.app')),str(archive)], check=True)
+    if a.server:
+        # Keep the 1.3.6 server folder/executable layout updateable, while the
+        # contained .app is also usable on its own in Applications.
+        with tempfile.TemporaryDirectory(dir=a.output) as temp:
+            folder=Path(temp)/name;folder.mkdir()
+            shutil.copytree(a.dist/(name+'.app'),folder/(name+'.app'),symlinks=True)
+            launcher=folder/name
+            launcher.write_text('#!/bin/sh\napp_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)\nexec "$app_dir/TVConverterServer.app/Contents/MacOS/TVConverterServer" "$@"\n')
+            launcher.chmod(0o755);shutil.copy2(ROOT/'SERVER.md',folder/'SERVER.md')
+            subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',str(folder),str(archive.resolve())],check=True)
+    else:
+        subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',str(a.dist/(name+'.app')),str(archive)],check=True)
 else:
     folder = a.dist/name
     shutil.copy2(ROOT/'README.md',folder/'README.md')

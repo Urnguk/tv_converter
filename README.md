@@ -24,7 +24,7 @@ Python and the media tools are included. macOS/Windows may warn about an unknown
 
 ## Server / web interface
 
-The separate server download runs conversions entirely on your server, with a browser interface similar to qBittorrent. Your Mac can be closed once jobs are queued. See [SERVER.md](SERVER.md) for Windows/Linux setup, passwords and updates. Desktop and server packages share the same version number and GitHub release.
+The separate server download opens as a normal app. Configure its port, password and network access in the app window, then use the browser interface to choose folders, tracks and audio settings for each job. Jobs continue after the browser is closed. See [SERVER.md](SERVER.md) for setup. Desktop and server packages share the same version number and GitHub release.
 
 ## Use
 

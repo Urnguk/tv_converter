@@ -75,3 +75,27 @@ class ArmAndServerUpdateTests(unittest.TestCase):
         release={'tag_name':'v1.3.6','assets':[{'name':n,'browser_download_url':'https://github.com/Urnguk/tv_converter/releases/download/v1.3.6/'+n,'size':123,'digest':'sha256:'+'a'*64} for n in names]}
         self.assertEqual(select_update(release,'1.3.5','Windows','ARM64').asset_name,names[0])
         self.assertEqual(select_update(release,'1.3.5','Windows','ARM64',profile='server').asset_name,names[1])
+
+
+class PublishedMetadataTests(TestCase):
+    @patch('tv_converter.updates.urlopen')
+    def test_manifest_check_does_not_use_rest_api(self,open_url):
+        response=MagicMock();response.read.return_value=json.dumps(release()).encode();open_url.return_value.__enter__.return_value=response
+        self.assertEqual(check_for_update('1.3').version,'1.4')
+        open_url.assert_called_once();self.assertEqual(open_url.call_args.args[0].full_url,MANIFEST_URL)
+
+    @patch('tv_converter.updates.urlopen')
+    def test_older_release_without_manifest_uses_api(self,open_url):
+        response=MagicMock();response.read.return_value=json.dumps(release()).encode();context=MagicMock();context.__enter__.return_value=response
+        open_url.side_effect=[HTTPError(MANIFEST_URL,404,'Not found',{},None),context]
+        self.assertEqual(check_for_update('1.3').version,'1.4')
+        self.assertEqual(open_url.call_args.args[0].full_url,API_URL)
+
+    @patch('tv_converter.updates._api_retry_after',0)
+    @patch('tv_converter.updates.urlopen')
+    def test_api_rate_limit_has_retry_time_and_no_repeated_api_calls(self,open_url):
+        from tv_converter.updates import RateLimitError
+        open_url.side_effect=[HTTPError(MANIFEST_URL,404,'Not found',{},None),HTTPError(API_URL,403,'Limited',{'X-RateLimit-Remaining':'0','X-RateLimit-Reset':str(int(__import__('time').time()+600))},None),HTTPError(MANIFEST_URL,404,'Not found',{},None)]
+        with self.assertRaisesRegex(RateLimitError,'Try again after'):check_for_update('1.3')
+        with self.assertRaisesRegex(RateLimitError,'Try again after'):check_for_update('1.3')
+        self.assertEqual([call.args[0].full_url for call in open_url.call_args_list],[MANIFEST_URL,API_URL,MANIFEST_URL])

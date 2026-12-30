@@ -1,53 +1,47 @@
 # Server version
 
-One version number, separate downloads. Use the desktop package on your Mac/PC or the `tv_converter_server_…` package on the server. Keep their folders separate. The server uses a browser interface with a queue, status sidebar and details/log panel, similar to qBittorrent.
+Run TV Converter Server as an app and control conversions from a browser.
 
-## Windows server
+## Start
 
-Extract the server ZIP into a user-owned folder, such as `C:\TVConverterServer`. In Command Prompt:
+1. Download the **`tv_converter_server_…`** package for the server computer from [Releases](https://github.com/Urnguk/tv_converter/releases/latest) and extract it.
+2. Open **TVConverterServer.exe** on Windows, **TVConverterServer.app** on macOS, or **TVConverterServer** on Linux. Keep the whole extracted folder. On macOS, the app can also be dragged into Applications.
+3. In the app window, choose a **port** (default `8686`), set or copy the **password**, and enable network access if other devices will connect. Click **Start server**.
+4. Click **Open web interface** on the same computer, or **Copy network address** and open that address on another device. Sign in with the password from the app.
 
-```cmd
-cd /d C:\TVConverterServer
-TVConverterServer.exe --host 0.0.0.0 --root "D:\Movies"
-```
+Settings are saved. **Start the server when this app opens** and **Open this app at login** are optional. If Windows asks about firewall access, allow it on the private network.
 
-Replace `D:\Movies` with the actual local folder on your server. You can repeat `--root` for several drives/folders. All input and output paths must be inside these roots. No SMB round trip through your Mac is needed.
+## Convert
 
-Open `http://SERVER-IP:8686` from your Mac. The console prints the password file's location (normally `%LOCALAPPDATA%\TVConverter\server\password.txt`). Read that file and enter its password in the browser. Use `--allow-host SERVER-NAME` if you prefer a hostname instead of an IP. Allow the executable through Windows Firewall on your private network if Windows asks.
+In the browser, click **Add files**. Choose input and output folders **for that job**, scan, select files, languages/tracks and audio settings, then add them to the queue. The folder browser shows locations accessible to the account running the server.
 
-The process must stay running; closing its console stops the server. To start it automatically, create a Windows Task Scheduler task for the same executable and arguments under your normal user account, triggered at startup/logon. Set the working directory to its containing folder. No administrator rights are needed for a user-owned installation and writable media folders.
+All processing and files stay on the server. Closing the browser does not stop conversions. Closing the app window keeps a running server in the tray/menu bar when available; **Quit** stops it.
 
-## Linux / Mac server
+## Jobs
 
-```sh
-./TVConverterServer --host 0.0.0.0 --root /srv/media
-```
+Click any job to inspect its details or execution log. Select queued jobs to **Move up/down**, **Run next**, or **Edit job**. Pause the queue before editing if it might start immediately.
 
-On Mac, state is in `~/Library/Application Support/TVConverter/server`. On Linux, state, logs and the password file default to `${XDG_STATE_HOME:-~/.local/state}/tv_converter/server`. Use a systemd user service or another process manager to keep the same command running after login. `--state /path/to/state` changes the state directory on any platform. Keep state, passwords and media outside the application folder so updates preserve them; packaged servers reject paths inside their installation folder.
+**Switch now** stops the current conversion and starts the chosen job. The stopped conversion goes back into the queue and restarts from the beginning when its turn returns. If completed work needs recovery, the job is marked Interrupted with the recovery path instead.
 
-## Using it
+**Pause queue** lets the current job finish and holds the next one. **Cancel selected** cancels the selected jobs.
 
-Sign in, choose **Add files**, browse a server folder and scan. Select files and individual audio/subtitle tracks, defaults, output format and a separate output folder. Language buttons apply a selection across the scan. **Add to queue** starts processing unless the queue is paused.
+## Updates
 
-**Pause queue** stops the next job from starting; the current job continues. **Cancel selected** cancels queued/running jobs. Originals and existing output files stay untouched. Finished entries have a details panel and execution log. The queue persists across restarts. A job interrupted by a crash/power loss is marked **Interrupted**, not silently rerun; scan and add it again after checking its output/recovery files.
+Pause the queue, wait for the current job to finish, then choose **Check for updates** in the browser. The server installs its own package and restarts. Keep the application in a writable location.
 
-For updates, pause the queue, wait for the current conversion to finish, then choose **Check for updates**. Packaged servers download the matching server package and restart, keeping the old version until the new server confirms startup. Source checkouts update using Git. Install the server in a writable folder rather than Program Files; headless updates do not display a Windows UAC prompt.
+Use the web interface on a trusted network. For remote access, use a VPN; do not expose its port directly to the Internet.
 
-## Network access
+<details>
+<summary>Optional headless mode</summary>
 
-The default bind address is `127.0.0.1` (this computer only). `--host 0.0.0.0` enables LAN access. Password authentication, expiring sessions, origin checks and allowed media roots are enabled. Plain HTTP is intended for a trusted home LAN; do not forward this port to the Internet. Use an HTTPS reverse proxy or a private VPN for remote access. Closing your Mac/browser does not stop server-side conversions.
-
-## Windows ARM64
-
-The ARM64 package has native Python/Qt (or native Python for the server). The bundled FFmpeg/MKVToolNix child processes currently use x64 emulation on Windows 11 ARM. This is functional ARM support, not a claim that every bundled tool is native. The x64 desktop build remains usable under Windows emulation too; updates choose the package matching the reported architecture.
-
-## Running from source
-
-The server does not need Qt:
+For computers without a graphical desktop:
 
 ```sh
-python -m pip install certifi
-python server_main.py --host 0.0.0.0 --root /path/to/media
+TVConverterServer --headless --host 0.0.0.0 --port 8686
 ```
 
-Install FFmpeg and MKVToolNix (`ffmpeg`, `ffprobe`, `mkvmerge` in PATH), or set `TV_CONVERTER_TOOLS` to their folder. Server packages include the tools and Python.
+The console prints the password file's location. Optional `--root` arguments restrict which folders are accessible. `--state /path/to/settings` changes where settings, logs and the queue are stored. Keep media and settings outside the application folder.
+
+Windows ARM64 requires Windows 11 ARM; bundled media tools use x64 emulation.
+
+</details>

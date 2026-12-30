@@ -154,3 +154,18 @@ class SelfUpdateTests(unittest.TestCase):
                 u.prepare_update(update,threading.Event())
         self.assertEqual(u.executable_in(install).read_bytes(),b'old app')
         self.assertEqual(list(self.root.glob('.TVConverter-update-*')),[])
+
+class MacServerLayoutTests(unittest.TestCase):
+    def test_server_app_and_legacy_folder_resolve_to_correct_install(self):
+        from unittest.mock import patch
+        from tv_converter import self_update as u
+        with tempfile.TemporaryDirectory() as temp:
+            base=Path(temp).resolve()
+            with patch.object(u,'APP_NAME','TVConverterServer'),patch.object(u.sys,'platform','darwin'):
+                standalone=base/'TVConverterServer.app';exe=standalone/'Contents/MacOS/TVConverterServer';exe.parent.mkdir(parents=True);exe.touch()
+                self.assertEqual(u.app_root(exe),standalone)
+                wrapper=base/'TVConverterServer';embedded=wrapper/'TVConverterServer.app/Contents/MacOS/TVConverterServer';embedded.parent.mkdir(parents=True);embedded.touch()
+                self.assertEqual(u.app_root(embedded),wrapper)
+                self.assertEqual(u.executable_in(wrapper),embedded)
+                legacy=base/'old/TVConverterServer';legacy.mkdir(parents=True);old=legacy/'TVConverterServer';old.touch()
+                self.assertEqual(u.app_root(old),legacy);self.assertEqual(u.executable_in(legacy),old)

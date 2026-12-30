@@ -17,18 +17,18 @@ def quote_exec(path):
     return escape_value('"'+text+'"')
 
 
-def install_shortcut(root=None):
+def install_shortcut(root=None,server=False):
     root = Path(root or Path(sys.executable).parent).resolve()
-    executable, icon = root/'TVConverter', root/'tv_converter.png'
+    executable, icon = root/('TVConverterServer' if server else 'TVConverter'), root/'tv_converter.png'
     if not executable.is_file() or not icon.is_file():
         raise RuntimeError('Keep TVConverter and tv_converter.png together in the extracted app folder.')
     data = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')
     if not data.is_absolute():
         data = Path.home()/'.local/share'
     folder = data/'applications';folder.mkdir(parents=True, exist_ok=True)
-    target = folder/(DESKTOP_ID+'.desktop')
+    target = folder/(DESKTOP_ID+('.server' if server else '')+'.desktop')
     target.write_text('\n'.join([
-        '[Desktop Entry]', 'Type=Application', 'Name=TV Converter',
+        '[Desktop Entry]', 'Type=Application', 'Name=TV Converter'+(' Server' if server else ''),
         'Comment=Prepare MKV and AVI files for a TV',
         'Exec='+quote_exec(executable), 'Icon='+escape_value(icon),
         'Terminal=false', 'Categories=AudioVideo;Video;',

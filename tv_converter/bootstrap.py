@@ -3,12 +3,17 @@
 def main(server=False):
     import sys
     if server:sys._tv_server=True
+
+    if server and '--self-test-tools' in sys.argv:
+        from tv_converter.core import Tools
+        Tools.discover()
+        return 0
     
     if '--install-desktop' in sys.argv:
         if not sys.platform.startswith('linux') or not getattr(sys, 'frozen', False):
             raise SystemExit('Run install-desktop.sh from the packaged Linux download.')
         from tv_converter.desktop import install_shortcut
-        print('Installed app-menu shortcut:', install_shortcut())
+        print('Installed app-menu shortcut:', install_shortcut(server=server))
         raise SystemExit(0)
     
     if '--self-test-elevated-launch' in sys.argv:
@@ -49,7 +54,15 @@ def main(server=False):
             Tools.discover()
             report_ready(sys.argv[sys.argv.index('--self-test-update-health')+1])
             return 0
-        from tv_converter.server import main as launch
-        return launch([arg for arg in sys.argv[1:] if arg != '--server'])
+        arguments=[arg for arg in sys.argv[1:] if arg not in ('--server','--headless')]
+        headless='--headless' in sys.argv or any(arg=='--root' or arg.startswith('--root=') or arg in ('--host','--port','--password-file','--allow-host','--version','--help') for arg in arguments)
+        if headless:
+            from tv_converter.server import main as launch
+        else:
+            from tv_converter.server_app import main as launch
+        return launch(arguments)
     from tv_converter.gui import main as launch
     return launch()
+
+
+def server_entrypoint():return main(server=True)

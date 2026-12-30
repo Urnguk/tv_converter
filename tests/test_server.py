@@ -46,7 +46,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.request('/api/state')[0],401)
     def test_queue_state_survives_restart(self):
         self.q.control('pause')
-        self.q.db.execute("INSERT INTO jobs VALUES ('abc','source','running',.5,'old','{}',1)");self.q.db.commit()
+        self.q.db.execute("INSERT INTO jobs (id,name,state,progress,message,payload,created) VALUES ('abc','source','running',.5,'old','{}',1)");self.q.db.commit()
         self.q.close()
         self.q=s.Queue(self.root/'state',[self.media],Tools('ffmpeg','ffprobe','mkvmerge'),start=False)
         self.http.queue=self.q

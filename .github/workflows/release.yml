@@ -151,10 +151,12 @@ jobs:
         run: python packaging/test_updater.py --dist dist
       - name: Package native app
         run: python packaging/package_release.py --dist dist --output release-assets --platform ${{ matrix.platform }}
-      - name: Build headless server
+      - name: Build server application
         run: python packaging/build.py --server --tools vendor --dist server-dist --work server-build
       - name: Test packaged server
         run: python packaging/test_server.py --dist server-dist
+      - name: Check server app icon and launcher
+        run: python packaging/test_icons.py --server --dist server-dist
       - name: Test server replacement and restart
         run: python packaging/test_updater.py --server --dist server-dist
       - name: Package server

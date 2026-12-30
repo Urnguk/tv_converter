@@ -70,10 +70,10 @@ jobs:
                                       pass
               print(f'Checked {name}')
           Path('release-notes.md').write_text(
-              'Added a server/web version and Windows ARM64 downloads. Improved SMB saving, Windows update permissions and desktop worker cleanup.\n\n'
+              'The server now opens as a normal app, with GUI settings for the port, password and network access. The web interface has desktop conversion controls, queued-job editing and job switching/reordering. Update checks use published metadata to avoid the shared GitHub API quota.\n\n'
               'Desktop and server are separate downloads:\n\n'
               f'- Desktop: `tv_converter_{version}_...`\n'
-              f'- Server: `tv_converter_server_{version}_...` — [setup instructions](https://github.com/{os.environ["GITHUB_REPOSITORY"]}/blob/v{version}/SERVER.md).\n\n'
+              f'- Server: `tv_converter_server_{version}_...` — [setup instructions](https://github.com/{os.environ["GITHUB_REPOSITORY"]}/blob/main/SERVER.md).\n\n'
               'Windows ARM media tools use x64 emulation. Mac builds require macOS 26+.\n', encoding='utf-8')
           PY
       - name: Publish the complete release
@@ -86,4 +86,15 @@ jobs:
             gh release create "$tag" --target "$GITHUB_SHA" --draft --title "TV Converter $RELEASE_VERSION" --notes-file release-notes.md
           fi
           gh release upload "$tag" release-assets/* --clobber
+          gh release view "$tag" --json databaseId --jq '.databaseId' > release-id.txt
+          gh api "repos/$GITHUB_REPOSITORY/releases/$(cat release-id.txt)" > release-metadata.json
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          release=json.loads(Path('release-metadata.json').read_text())
+          assets=[a for a in release['assets'] if a['name']!='update.json']
+          assert len(assets)==10 and all(a['state']=='uploaded' and a['size']>0 and re.fullmatch(r'sha256:[0-9a-f]{64}',a.get('digest','')) for a in assets)
+          Path('update.json').write_text(json.dumps({'tag_name':release['tag_name'],'draft':False,'prerelease':False,'assets':[{k:a[k] for k in ['name','size','digest','browser_download_url']} for a in assets]}))
+          PY
+          gh release upload "$tag" update.json --clobber
           gh release edit "$tag" --notes-file release-notes.md --draft=false --latest

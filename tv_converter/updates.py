@@ -4,7 +4,9 @@ import json
 import platform
 import re
 import ssl
-from urllib.error import HTTPError
+import time
+from datetime import datetime
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 import certifi
@@ -12,6 +14,11 @@ import certifi
 REPOSITORY_URL = 'https://github.com/Urnguk/tv_converter'
 LATEST_RELEASE_URL = REPOSITORY_URL + '/releases/latest'
 API_URL = 'https://api.github.com/repos/Urnguk/tv_converter/releases/latest'
+MANIFEST_URL = REPOSITORY_URL + '/releases/latest/download/update.json'
+_api_retry_after=0
+
+
+class RateLimitError(OSError):pass
 
 
 @dataclass(frozen=True)
@@ -68,19 +75,35 @@ def select_update(release, current_version, system=None, machine=None, profile="
 
 
 def check_for_update(current_version, profile="desktop"):
-    request = Request(API_URL, headers={'Accept':'application/vnd.github+json',
-                                      'User-Agent':f'TV-Converter/{current_version}'})
+    global _api_retry_after
     context = ssl.create_default_context(cafile=certifi.where())
-    try:
-        with urlopen(request, timeout=8, context=context) as response:
+    def read(url):
+        request=Request(url,headers={'Accept':'application/vnd.github+json','User-Agent':f'TV-Converter/{current_version}'})
+        with urlopen(request,timeout=8,context=context) as response:
             raw = response.read(2_000_001)
+        if len(raw)>2_000_000:raise ValueError('GitHub release response was too large.')
+        value=json.loads(raw)
+        if not isinstance(value,dict):raise ValueError('GitHub returned an unexpected release response.')
+        return value
+    # Published release metadata avoids requiring every installation to spend
+    # the small unauthenticated REST quota shared by a public/VPN IP.
+    try:release=read(MANIFEST_URL)
     except HTTPError as exc:
-        if exc.code == 404:
-            return None  # The repository may not have a published release yet.
-        raise
-    if len(raw) > 2_000_000:
-        raise ValueError('GitHub release response was too large.')
-    release = json.loads(raw)
-    if not isinstance(release, dict):
-        raise ValueError('GitHub returned an unexpected release response.')
+        if exc.code!=404:raise
+        exc.close();release=None
+    except (URLError,TimeoutError):release=None
+    if release is None:
+        if time.time()<_api_retry_after:
+            when=datetime.fromtimestamp(_api_retry_after).astimezone().strftime('%H:%M %Z')
+            raise RateLimitError(f'GitHub temporarily limited update checks. Try again after {when}, or download from Releases.')
+        try:release=read(API_URL)
+        except HTTPError as exc:
+            if exc.code==404:exc.close();return None
+            if exc.code in (403,429) and (exc.headers.get('X-RateLimit-Remaining')=='0' or exc.code==429 or exc.headers.get('Retry-After')):
+                try:_api_retry_after=max(time.time()+60,float(exc.headers.get('X-RateLimit-Reset',0)),time.time()+float(exc.headers.get('Retry-After',0)))
+                except (TypeError,ValueError):_api_retry_after=time.time()+60
+                exc.close()
+                when=datetime.fromtimestamp(_api_retry_after).astimezone().strftime('%H:%M %Z')
+                raise RateLimitError(f'GitHub temporarily limited update checks. Try again after {when}, or download from Releases.') from exc
+            raise
     return select_update(release, current_version, profile=profile)

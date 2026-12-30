@@ -1,5 +1,11 @@
 # Changes
 
+## 1.3.7 — 31 December 2026
+
+- Added a normal server app with GUI settings for the port, password, network access and startup.
+- Completed browser conversion controls and added queued-job editing, switching and reordering.
+- Update checks use published metadata to avoid GitHub API rate limits.
+
 ## 1.3.6 — 30 December 2026
 
 - Added a server package with a browser queue, track selection, logs and updates.

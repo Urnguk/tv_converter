@@ -15,7 +15,8 @@ import time
 from urllib.parse import urlsplit, parse_qs
 from . import __version__
 from .core import (Tools, Runner, ConversionError, Cancelled, Media, Track, Plan,
-                   Selection, AudioOptions, SUPPORTED_INPUTS, probe, convert, make_plans)
+                   Selection, AudioOptions, SUPPORTED_INPUTS, probe, convert, make_plans,
+                   simple_selection, advanced_selection, LANGUAGES, AUDIO_BITRATES, PreservedOutput)
 
 
 def state_directory():
@@ -25,12 +26,30 @@ def state_directory():
     return Path(os.environ.get('XDG_STATE_HOME',Path.home()/'.local/state'))/'tv_converter/server'
 
 
+def installation_directory():
+    if not getattr(sys,'frozen',False):return None
+    executable=Path(sys.executable).resolve()
+    if sys.platform=='darwin':
+        for parent in executable.parents:
+            if parent.suffix=='.app':
+                return parent.parent if parent.parent.name=='TVConverterServer' else parent
+    return executable.parent
+
+
+def filesystem_roots():
+    if os.name=='nt':
+        import ctypes
+        drives=ctypes.windll.kernel32.GetLogicalDrives()
+        return [f'{chr(65+i)}:\\' for i in range(26) if drives & (1<<i)]
+    return list(dict.fromkeys(str(p) for p in (Path.home(),Path('/Volumes'),Path('/mnt'),Path('/media'),Path('/')) if p.is_dir()))
+
+
 class Queue:
     def __init__(self, state, roots, tools, *, start=True):
         self.state=Path(state);self.state.mkdir(mode=0o700,parents=True,exist_ok=True)
-        self.install=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else None
-        self.roots=[Path(p).expanduser().resolve(strict=True) for p in roots]
-        if not self.roots or any(not p.is_dir() for p in self.roots):raise ValueError('Choose existing media roots.')
+        self.install=installation_directory()
+        self.roots=None if roots is None else [Path(p).expanduser().resolve(strict=True) for p in roots]
+        if self.roots is not None and (not self.roots or any(not p.is_dir() for p in self.roots)):raise ValueError('Choose existing media roots.')
         self.instance_file=(self.state/'server.lock').open('a+b')
         try:
             if os.name == 'nt':
@@ -44,10 +63,13 @@ class Queue:
             self.instance_file.close()
             raise ValueError('Another server is already using this state folder.')
         self.tools=tools;self.lock=threading.RLock();self.wake=threading.Event();self.stopping=threading.Event()
-        self.cancel=threading.Event();self.active=None
+        self.cancel=threading.Event();self.active=None;self.switch_active=None;self.media_cache={}
         self.db=sqlite3.connect(self.state/'queue.sqlite3',check_same_thread=False)
         self.db.row_factory=sqlite3.Row
         self.db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, name TEXT, state TEXT, progress REAL, message TEXT, payload TEXT, created REAL)')
+        if 'position' not in [r[1] for r in self.db.execute('PRAGMA table_info(jobs)')]:
+            self.db.execute('ALTER TABLE jobs ADD COLUMN position REAL NOT NULL DEFAULT 0')
+            self.db.execute('UPDATE jobs SET position=created')
         self.db.execute('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)')
         self.db.execute("UPDATE jobs SET state='interrupted',message='Server stopped before this job finished; re-add it to retry.' WHERE state='running'")
         self.db.commit()
@@ -60,21 +82,23 @@ class Queue:
         p=Path(value).expanduser().resolve()
         if self.install is not None and (p==self.install or p.is_relative_to(self.install)):
             raise PermissionError('Keep media files outside the application folder so updates cannot remove them.')
-        if not any(p==root or p.is_relative_to(root) for root in self.roots):raise PermissionError('Path is outside the configured media roots.')
+        if p==self.state.resolve() or p.is_relative_to(self.state.resolve()):raise PermissionError('Choose media outside the server settings folder.')
+        if self.roots is not None and not any(p==root or p.is_relative_to(root) for root in self.roots):raise PermissionError('Path is outside the configured media roots.')
         if directory and not p.is_dir():raise ValueError('Folder does not exist.')
         return p
 
     def browse(self, value=None):
-        if not value:return {'roots':[str(p) for p in self.roots]}
+        if not value:return {'roots':[str(p) for p in self.roots] if self.roots is not None else filesystem_roots()}
         p=self.path(value,directory=True)
-        directories=[]
+        directories=[];files=[]
         for c in p.iterdir():
             try:
                 checked=self.path(c)
                 if checked.is_dir():directories.append({'name':c.name,'path':str(checked)})
+                elif checked.is_file():files.append({'name':c.name,'size':checked.stat().st_size})
             except (OSError,PermissionError):pass
-        parent=str(p.parent) if any(p.parent==r or p.parent.is_relative_to(r) for r in self.roots) else None
-        return {'path':str(p),'parent':parent,'directories':sorted(directories,key=lambda c:c['name'].casefold())}
+        parent=str(p.parent) if p.parent!=p and (self.roots is None or any(p.parent==r or p.parent.is_relative_to(r) for r in self.roots)) else None
+        return {'path':str(p),'parent':parent,'directories':sorted(directories,key=lambda c:c['name'].casefold()),'files':sorted(files,key=lambda c:c['name'].casefold())}
 
     def scan(self, value):
         p=self.path(value,directory=True)
@@ -84,10 +108,36 @@ class Queue:
                 f=self.path(f)
                 try:
                     m=probe(f,self.tools,Runner())
+                    self.media_cache[str(f)]=m
                     result.append({'path':str(f),'name':f.name,'size':m.size,'modified_ns':str(m.modified_ns),
                         'duration':m.duration,'tracks':[dict(asdict(t),label=t.label) for t in m.tracks if t.kind in ('audio','subtitle')]})
                 except ConversionError as exc:result.append({'path':str(f),'name':f.name,'error':str(exc)})
         return result
+
+    def selections(self, payload):
+        entries=payload['files']
+        if not isinstance(entries,list) or not 0<len(entries)<=500:raise ValueError('Select 1–500 files.')
+        result=[];reference=None
+        for entry in entries:
+            source=self.path(entry['path'])
+            m=self.media_cache.get(str(source))
+            if m is None:m=probe(source,self.tools,Runner())
+            if reference is None:reference=m
+            try:
+                if 'reference' in payload:
+                    s=Selection(**{k:tuple(v) if k in ('audio','subtitles') else v for k,v in payload['reference'].items()})
+                    s=advanced_selection(reference,s,m)
+                    warnings=[]
+                else:
+                    s,warnings=simple_selection(m,payload.get('audio_languages',[]),payload.get('subtitle_languages',[]))
+                result.append({'path':str(source),**asdict(s),'warnings':warnings})
+            except ConversionError as exc:result.append({'path':str(source),'audio':[],'subtitles':[],'default_audio':None,'default_subtitle':None,'error':str(exc)})
+        return result
+
+    @staticmethod
+    def encoded_plan(plan):
+        data=asdict(plan);data['media']['path']=str(plan.media.path);data['output']=str(plan.output)
+        return json.dumps(data)
 
     def enqueue(self, payload):
         output=self.path(payload['output'])
@@ -95,15 +145,18 @@ class Queue:
         options=AudioOptions(**payload.get('options',{}));options.validate()
         entries=payload['files']
         if not isinstance(entries,list) or not 0<len(entries)<=500:raise ValueError('Select 1–500 files.')
-        plans=[]
+        media=[];overrides={}
         for entry in entries:
             source=self.path(entry['path'])
             m=probe(source,self.tools,Runner())
             if (m.size,m.modified_ns)!=(entry['size'],int(entry['modified_ns'])):raise ValueError('A source changed since scanning. Scan again.')
             audio=tuple(entry['audio']);subs=tuple(entry.get('subtitles',[]))
             selection=Selection(audio,subs,entry.get('default_audio',audio[0] if audio else None),entry.get('default_subtitle'))
-            plan=make_plans([m],output,reference_selection=selection,audio_options=options)[0]
-            plans.append(plan)
+            media.append(m);overrides[str(m.path)]=selection
+        if 'audio_languages' in payload:
+            plans=make_plans(media,output,payload['audio_languages'],payload.get('subtitle_languages',[]),audio_options=options)
+        else:
+            plans=make_plans(media,output,reference_selection=overrides[str(media[0].path)],overrides=overrides,audio_options=options)
         destinations=[str(p.output).casefold() for p in plans]
         if len(set(destinations))!=len(destinations):raise ValueError('Input filenames would produce the same output name.')
         with self.lock:
@@ -111,20 +164,42 @@ class Queue:
             if any(p in existing for p in destinations):raise ValueError('An output is already queued.')
             ids=[]
             for plan in plans:
-                identifier=secrets.token_hex(12);data=asdict(plan);data['media']['path']=str(plan.media.path);data['output']=str(plan.output)
-                self.db.execute('INSERT INTO jobs VALUES (?,?,?,?,?,?,?)',(identifier,plan.media.path.name,'queued',0,'Waiting',json.dumps(data),time.time()))
+                identifier=secrets.token_hex(12)
+                position=self.db.execute('SELECT COALESCE(MAX(position),0)+1 FROM jobs').fetchone()[0]
+                self.db.execute('INSERT INTO jobs (id,name,state,progress,message,payload,created,position) VALUES (?,?,?,?,?,?,?,?)',(identifier,plan.media.path.name,'queued',0,'Waiting',self.encoded_plan(plan),time.time(),position))
                 ids.append(identifier)
             self.db.commit();self.wake.set()
         return ids
 
     def jobs(self):
         with self.lock:
-            rows=self.db.execute('SELECT id,name,state,progress,message,created,payload FROM jobs ORDER BY created').fetchall()
+            rows=self.db.execute("SELECT id,name,state,progress,message,created,payload FROM jobs ORDER BY CASE state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,position,created").fetchall()
             return [dict((k,r[k]) for k in ('id','name','state','progress','message','created'))|{'output':json.loads(r['payload'])['output'],'size':json.loads(r['payload'])['media']['size']} for r in rows]
 
     def update(self, identifier, **values):
         with self.lock:
             self.db.execute('UPDATE jobs SET '+','.join(k+'=?' for k in values)+' WHERE id=?',(*values.values(),identifier));self.db.commit()
+
+    def details(self, identifier):
+        with self.lock:
+            row=self.db.execute('SELECT payload FROM jobs WHERE id=?',(identifier,)).fetchone()
+            if not row:raise ValueError('Job not found.')
+            data=json.loads(row[0]);data['media']['modified_ns']=str(data['media']['modified_ns']);return data
+
+    def edit(self, identifier, payload):
+        with self.lock:
+            row=self.db.execute('SELECT state,payload FROM jobs WHERE id=?',(identifier,)).fetchone()
+            if not row or row[0]!='queued':raise ValueError('Only queued jobs can be edited. Pause the queue first.')
+            old=json.loads(row[1]);entry=payload['files'][0]
+            if len(payload['files'])!=1 or str(self.path(entry['path']))!=old['media']['path']:raise ValueError('Editing keeps the original source file.')
+            m=probe(self.path(entry['path']),self.tools,Runner())
+            if (m.size,m.modified_ns)!=(entry['size'],int(entry['modified_ns'])):raise ValueError('Source changed; scan and add it again.')
+            output=self.path(payload['output']);output.mkdir(parents=True,exist_ok=True)
+            selection=Selection(tuple(entry['audio']),tuple(entry.get('subtitles',[])),entry.get('default_audio'),entry.get('default_subtitle'))
+            plan=make_plans([m],output,reference_selection=selection,audio_options=AudioOptions(**payload['options']))[0]
+            for other in self.db.execute("SELECT payload FROM jobs WHERE id!=? AND state IN ('queued','running')",(identifier,)):
+                if json.loads(other[0])['output'].casefold()==str(plan.output).casefold():raise ValueError('Output is already queued.')
+            self.update(identifier,payload=self.encoded_plan(plan),message='Settings updated')
 
     def control(self, action, ids=()):
         with self.lock:
@@ -133,10 +208,33 @@ class Queue:
                 self.db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',('paused','1' if self.paused else '0'))
             elif action=='cancel':
                 for identifier in ids:
-                    if identifier==self.active:self.cancel.set()
+                    if identifier==self.active:self.switch_active=None;self.cancel.set()
                     self.db.execute("UPDATE jobs SET state='cancelled',message='Cancelled' WHERE id=? AND state='queued'",(identifier,))
             elif action=='clear':
                 self.db.execute("DELETE FROM jobs WHERE state NOT IN ('queued','running')")
+            elif action=='retry':
+                rows=[self.db.execute('SELECT state,payload FROM jobs WHERE id=?',(identifier,)).fetchone() for identifier in ids]
+                if not rows or any(not row or row[0] not in ('failed','cancelled','interrupted') for row in rows):raise ValueError('Select failed, cancelled or interrupted jobs to retry.')
+                for row in rows:
+                    if self.path(json.loads(row[1])['output']).exists():raise ValueError('Output already exists. Inspect it before retrying; existing files are never overwritten.')
+                for identifier in ids:self.db.execute("UPDATE jobs SET state='queued',progress=0,message='Waiting to retry' WHERE id=?",(identifier,))
+            elif action in ('up','down','next','switch'):
+                queued=[r[0] for r in self.db.execute("SELECT id FROM jobs WHERE state='queued' ORDER BY position,created")]
+                chosen=set(ids)
+                if not chosen or not chosen.issubset(queued):raise ValueError('Select queued jobs.')
+                if action in ('next','switch'):
+                    if len(chosen)!=1:raise ValueError('Select one queued job.')
+                    queued=[ids[0]]+[i for i in queued if i!=ids[0]]
+                    if action=='switch':
+                        if self.active:
+                            self.switch_active=self.active;queued.insert(1,self.active);self.cancel.set()
+                        self.paused=False;self.db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)',('paused','0'))
+                else:
+                    order=range(1,len(queued)) if action=='up' else range(len(queued)-2,-1,-1)
+                    for n in order:
+                        other=n-1 if action=='up' else n+1
+                        if queued[n] in chosen and queued[other] not in chosen:queued[n],queued[other]=queued[other],queued[n]
+                for position,identifier in enumerate(queued):self.db.execute('UPDATE jobs SET position=? WHERE id=?',(position,identifier))
             else:raise ValueError('Unknown queue action.')
             self.db.commit();self.wake.set()
 
@@ -150,7 +248,7 @@ class Queue:
     def run(self):
         while not self.stopping.is_set():
             with self.lock:
-                row=None if self.paused else self.db.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY created LIMIT 1").fetchone()
+                row=None if self.paused else self.db.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY position,created LIMIT 1").fetchone()
                 if row:
                     self.active=row['id'];self.cancel.clear();self.update(self.active,state='running',message='Starting')
             if not row:
@@ -167,9 +265,12 @@ class Queue:
             except Exception as exc:
                 message=str(exc)
                 with (self.state/(identifier+'.log')).open('a',encoding='utf-8') as log:log.write(message+'\n')
-                self.update(identifier,state='cancelled' if isinstance(exc,Cancelled) else 'failed',message=message)
+                switched=isinstance(exc,Cancelled) and identifier==self.switch_active
+                if switched and not isinstance(exc,PreservedOutput):
+                    self.update(identifier,state='queued',progress=0,message='Switched jobs; this conversion will restart when its turn returns.')
+                else:self.update(identifier,state='interrupted' if switched else ('cancelled' if isinstance(exc,Cancelled) else 'failed'),message=message)
             finally:
-                with self.lock:self.active=None
+                with self.lock:self.active=None;self.switch_active=None
 
     def close(self):
         self.stopping.set();self.cancel.set();self.wake.set()
@@ -216,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path=='/api/state':return self.send(200,{'version':__version__,'paused':self.server.queue.paused,'jobs':self.server.queue.jobs(),'updating':self.server.updating,'update_error':self.server.update_error})
             query=parse_qs(urlsplit(self.path).query)
+            if path=='/api/options':return self.send(200,{'languages':LANGUAGES,'bitrates':AUDIO_BITRATES})
+            if path=='/api/job':return self.send(200,self.server.queue.details(query.get('id',[''])[0]))
             if path=='/api/browse':return self.send(200,self.server.queue.browse(query.get('path',[None])[0]))
             if path=='/api/log':return self.send(200,{'text':self.server.queue.log(query.get('id',[''])[0])})
             self.send(404,{'error':'Not found.'})
@@ -243,14 +346,21 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Cache-Control','no-store');self.send_header('Content-Length','2');self.send_header('Content-Type','application/json');self.end_headers();self.wfile.write(b'{}');return
             if not self.authenticated():return self.send(401,{'error':'Sign in first.'})
             q=self.server.queue
+            if q.stopping.is_set():return self.send(503,{'error':'Server is stopping.'})
             if path=='/api/logout':
                 from http.cookies import SimpleCookie
                 token=SimpleCookie(self.headers.get('Cookie',''))['tv_session'].value
                 with self.server.sessions_lock:self.server.sessions.pop(token,None)
                 self.send_response(200);self.send_header('Set-Cookie','tv_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');self.send_header('Content-Length','2');self.end_headers();self.wfile.write(b'{}');return
             if path=='/api/scan':return self.send(200,{'files':q.scan(data['path'])})
-            if path=='/api/jobs' and self.server.updating:raise ValueError('Server is updating.')
+            if path=='/api/mkdir':
+                name=data['name']
+                if not isinstance(name,str) or not name.strip() or name in ('.','..') or any(c in name for c in '/\\\0'):raise ValueError('Enter a folder name without path separators.')
+                folder=q.path(q.path(data['path'],directory=True)/name);folder.mkdir();return self.send(200,{'path':str(folder)})
+            if path=='/api/selection':return self.send(200,{'files':q.selections(data)})
+            if path in ('/api/jobs','/api/job') and self.server.updating:raise ValueError('Server is updating.')
             if path=='/api/jobs':return self.send(200,{'ids':q.enqueue(data)})
+            if path=='/api/job':q.edit(data['id'],data);return self.send(200,{})
             if path=='/api/update-check':
                 from .updates import check_for_update
                 update=check_for_update(__version__,profile='server')
@@ -293,48 +403,27 @@ def main(argv=None):
     p=argparse.ArgumentParser(description='TV Converter server — control conversions in your browser')
     p.add_argument('--version',action='version',version=__version__)
     p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8686)
-    p.add_argument('--root',action='append',required=True,help='Allowed media folder; repeat for multiple drives')
+    p.add_argument('--root',action='append',help='Optional allowed media folders; otherwise browse accessible folders')
     p.add_argument('--state',type=Path,default=state_directory());p.add_argument('--password-file',type=Path)
     p.add_argument('--allow-host',action='append',default=[],help='Additional LAN hostname for browser access')
     p.add_argument('--updated-from',help=argparse.SUPPRESS)
     p.add_argument('--update-failed',help=argparse.SUPPRESS)
     a=p.parse_args(argv)
-    a.state=a.state.expanduser().resolve()
-    if a.password_file:a.password_file=a.password_file.expanduser().resolve()
-    if getattr(sys,'frozen',False):
-        install=Path(sys.executable).resolve().parent
-        for location in [a.state, *([a.password_file] if a.password_file else [])]:
-            location=location.expanduser().resolve()
-            if location==install or location.is_relative_to(install):
-                raise SystemExit('Keep server state/password files outside the application folder to preserve them during updates.')
-    a.state.mkdir(mode=0o700,parents=True,exist_ok=True)
-    password_file=a.password_file or a.state/'password.txt'
-    if not password_file.exists():
-        password_file.parent.mkdir(parents=True,exist_ok=True)
-        with password_file.open('x',encoding='utf-8') as f:f.write(secrets.token_urlsafe(24)+'\n')
-        password_file.chmod(0o600)
-    password=password_file.read_text().strip()
-    if len(password)<12:raise SystemExit('Use a password of at least 12 characters.')
-    q=Queue(a.state,a.root,Tools.discover())
+    from .server_runtime import Runtime,confirm_startup
+    runtime=Runtime(a.state,host=a.host,port=a.port,roots=a.root,password_file=a.password_file,hosts=a.allow_host)
+    runtime.start()
     try:
-        server=Server((a.host,a.port),q,password,a.allow_host)
-        print(f'TV Converter {__version__}: http://{a.host}:{server.server_port}',flush=True)
-        print(f'Password file: {password_file}. Use only on a trusted LAN or behind an HTTPS reverse proxy.',flush=True)
-        if a.updated_from:
-            from .self_update import report_ready, cleanup_update
-            report_ready(a.updated_from)
-            timer=threading.Timer(10,cleanup_update,args=(a.updated_from,));timer.daemon=True;timer.start()
-        if a.update_failed:
-            report=json.loads(Path(a.update_failed).read_text())
-            server.update_error='Previous update failed: '+str(report.get('error'))+'\nLog: '+str(report.get('report'))
-            print(server.update_error,flush=True)
-        try:server.serve_forever()
+        if sys.stdout:
+            print(f'TV Converter {__version__}: http://{a.host}:{runtime.http.server_port}',flush=True)
+            print(f'Password file: {runtime.password_file}',flush=True)
+        confirm_startup(runtime,a.updated_from,a.update_failed)
+        try:
+            while not runtime.done.wait(.2):pass
         except KeyboardInterrupt:pass
-        finally:server.server_close()
-    finally:q.close()
-    if server.pending_install:
+    finally:runtime.stop()
+    if runtime.http.pending_install:
         from .self_update import spawn_helper
-        spawn_helper(server.pending_install)
+        spawn_helper(runtime.http.pending_install)
     return 0
 
 if __name__=='__main__':raise SystemExit(main())

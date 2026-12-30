@@ -34,10 +34,12 @@ MAX_UNPACKED = 4 * 1024**3
 
 def app_root(executable=None):
     p = Path(executable or sys.executable).resolve()
-    if sys.platform == 'darwin' and APP_NAME != 'TVConverterServer':
+    if sys.platform == 'darwin':
         root = p.parents[2]
-        if root.name != APP_NAME + '.app':
-            raise ConversionError('Automatic updates require the installed TVConverter.app bundle.')
+        if root.name == APP_NAME+'.app':
+            if APP_NAME=='TVConverterServer' and root.parent.name==APP_NAME:root=root.parent
+        elif APP_NAME=='TVConverterServer' and p.parent.name==APP_NAME:root=p.parent
+        else:raise ConversionError('Automatic updates require the complete application bundle.')
     else:
         root = p.parent
         if root.name != APP_NAME:
@@ -47,8 +49,11 @@ def app_root(executable=None):
 
 def executable_in(root):
     root = Path(root)
-    if sys.platform == 'darwin' and APP_NAME != 'TVConverterServer':
-        return root/'Contents/MacOS'/APP_NAME
+    if sys.platform == 'darwin':
+        if root.name==APP_NAME+'.app':return root/'Contents/MacOS'/APP_NAME
+        embedded=root/(APP_NAME+'.app')/'Contents/MacOS'/APP_NAME
+        if APP_NAME=='TVConverterServer' and embedded.is_file():return embedded
+        if APP_NAME!='TVConverterServer':return root/'Contents/MacOS'/APP_NAME
     return root/(APP_NAME + ('.exe' if os.name == 'nt' else ''))
 
 
@@ -127,7 +132,7 @@ def _safe_link(destination, target, link):
 
 
 def restart_arguments():
-    if not any(a == '--root' or a.startswith('--root=') for a in sys.argv[1:]):return []
+    if APP_NAME!='TVConverterServer' and not any(a == '--root' or a.startswith('--root=') for a in sys.argv[1:]):return []
     values=iter(sys.argv[1:]);result=[]
     paths={'--root','--state','--password-file'}
     for value in values:
@@ -212,6 +217,9 @@ def _prepare_update(update, cancel, progress):
         progress(.85, 'Preparing verified update')
         extract_archive(archive, workspace/'new')
         new_root = workspace/'new'/install.name
+        if sys.platform=='darwin' and APP_NAME=='TVConverterServer' and install.name.endswith('.app'):
+            embedded=workspace/'new'/APP_NAME/(APP_NAME+'.app')
+            if embedded.is_dir():new_root=embedded
         if not executable_in(new_root).is_file():
             raise ConversionError('The update does not contain the expected application.')
         plan_path = make_plan(install, new_root, workspace)

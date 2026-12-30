@@ -62,4 +62,4 @@ In 1.3.5, publication used a hard link, which some SMB shares reject with **Oper
 
 ## Server cannot see a folder
 
-All paths must be under the configured `--root` directories. Use paths local to the server rather than paths on your Mac. A Windows task/service may not see drive letters mapped in another login session; use an accessible local path or UNC share and an account with permission. See [SERVER.md](SERVER.md).
+Use folders accessible to the account running the server. Optional `--root` restrictions apply only when configured in headless mode. A Windows task/service may not see drive letters mapped in another login session; use an accessible local path or UNC share and an account with permission. See [SERVER.md](SERVER.md).

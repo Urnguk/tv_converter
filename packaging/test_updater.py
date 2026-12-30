@@ -12,7 +12,7 @@ import time
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 if '--server' in sys.argv:sys._tv_server=True
-from tv_converter.self_update import APP_NAME, executable_in, make_plan
+from tv_converter.self_update import APP_NAME, executable_in, make_plan,extract_archive
 from tv_converter.windows_update import is_admin, run_elevated
 
 def fail(message):
@@ -20,15 +20,22 @@ def fail(message):
     print('::error::'+annotation,flush=True)
     raise SystemExit(message)
 
-p=argparse.ArgumentParser();p.add_argument('--server',action='store_true');p.add_argument('--dist',type=Path,required=True);a=p.parse_args()
-source=a.dist/(APP_NAME+'.app' if sys.platform=='darwin' and not a.server else APP_NAME)
+p=argparse.ArgumentParser();p.add_argument('--server',action='store_true');p.add_argument('--dist',type=Path,required=True);p.add_argument('--from-dist',type=Path);p.add_argument('--archive',type=Path);a=p.parse_args()
+source=a.dist/(APP_NAME+'.app' if sys.platform=='darwin' else APP_NAME)
+old_source=source
+if a.from_dist:
+    old_source=a.from_dist/source.name
+    if not old_source.exists():old_source=a.from_dist/APP_NAME
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     base=Path(temp).resolve()
-    install=base/source.name
-    shutil.copytree(source,install,symlinks=True)
+    install=base/old_source.name
+    shutil.copytree(old_source,install,symlinks=True)
     workspace=Path(tempfile.mkdtemp(prefix='.TVConverter-update-',dir=base))
     new_root=workspace/'new'/install.name
-    shutil.copytree(source,new_root,symlinks=True)
+    if a.archive:
+        extract_archive(a.archive,workspace/'new')
+        if not new_root.exists():new_root=workspace/'new'/APP_NAME/(APP_NAME+'.app')
+    else:shutil.copytree(source,new_root,symlinks=True)
     (new_root/'update-test-marker.txt').write_text('new package')
     plan_path=make_plan(install,new_root,workspace,self_test=True)
     env=dict(os.environ,PYINSTALLER_RESET_ENVIRONMENT='1',QT_QPA_PLATFORM='offscreen')

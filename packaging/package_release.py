@@ -1,6 +1,5 @@
 """Package native builds with sources and record checksums for GitHub Releases."""
 import argparse
-import os
 import tarfile
 from pathlib import Path
 import shutil
@@ -36,7 +35,7 @@ if a.platform.startswith('macos'):
             launcher.chmod(0o755)
             # Finder should show the app, not the legacy command-line shim.
             finder_info=bytearray(32);finder_info[8:10]=(0x4000).to_bytes(2,'big')
-            os.setxattr(launcher,'com.apple.FinderInfo',finder_info)
+            subprocess.run(['/usr/bin/xattr','-wx','com.apple.FinderInfo',finder_info.hex(),str(launcher.resolve())],check=True)
             shutil.copy2(ROOT/'SERVER.md',folder/'SERVER.md')
             subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',str(folder),str(archive.resolve())],check=True)
     else:

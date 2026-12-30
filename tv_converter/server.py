@@ -299,6 +299,8 @@ def main(argv=None):
     p.add_argument('--updated-from',help=argparse.SUPPRESS)
     p.add_argument('--update-failed',help=argparse.SUPPRESS)
     a=p.parse_args(argv)
+    a.state=a.state.expanduser().resolve()
+    if a.password_file:a.password_file=a.password_file.expanduser().resolve()
     if getattr(sys,'frozen',False):
         install=Path(sys.executable).resolve().parent
         for location in [a.state, *([a.password_file] if a.password_file else [])]:

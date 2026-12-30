@@ -283,11 +283,12 @@ class Server(ThreadingHTTPServer):
         super().__init__(address,Handler)
         self.queue=queue;self.password=password;self.sessions={};self.attempts={};self.sessions_lock=threading.Lock()
         self.update_lock=threading.Lock();self.updating=False;self.pending_install=None
-        self.hosts={'localhost',*hosts}
+        self.hosts={'localhost'} | {h.casefold() for h in hosts}
 
 
 def main(argv=None):
     p=argparse.ArgumentParser(description='TV Converter server — control conversions in your browser')
+    p.add_argument('--version',action='version',version=__version__)
     p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8686)
     p.add_argument('--root',action='append',required=True,help='Allowed media folder; repeat for multiple drives')
     p.add_argument('--state',type=Path,default=state_directory());p.add_argument('--password-file',type=Path)

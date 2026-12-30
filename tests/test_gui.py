@@ -114,6 +114,16 @@ class GuiUpdateTests(unittest.TestCase):
             self.window.show_update_error('Update failed',str(report))
             self.assertEqual(self.app.clipboard().text(),'Actual Windows error 32')
 
+    def test_repeated_update_and_job_cleanup(self):
+        with patch('tv_converter.gui.check_for_update',return_value=None):
+            for _ in range(150):
+                self.window.check_updates(silent=True)
+                self.wait_for_worker()
+                self.window.launch(lambda cancel,emit: None,lambda result:None)
+                self.wait_for_job()
+        self.assertIsNone(self.window.worker)
+        self.assertIsNone(self.window.update_worker)
+
     def show_unlabelled_avi(self):
         self.window.media = [Media(Path('/input/two-audio.avi'), (
             Track(0, 'video', 'mpeg4'), Track(1, 'audio', 'ac3'),

@@ -1,9 +1,15 @@
-# Planned for 1.3.6
+# 1.3.6
 
-- Windows: investigate restricted app-folder permissions after the admin update workaround (exact cause unconfirmed). The documented permission reset restored folder and shortcut access. Check staging-folder ACLs and verify normal-user access after updates.
-- Windows ARM64: add a native package with bundled media tools and matching automatic updates; test the current x64 package under emulation too.
-- Investigate the intermittent startup crash seen on Mac 1.3.5: suspected Qt worker/thread cleanup after the automatic update check. Check Windows and Linux too; the code is shared, but the exact cause and cross-platform impact are unconfirmed.
+Implemented:
 
-# Later
+- Server web interface with persistent queue, track selection, progress/logs and updates.
+- Windows ARM64 application/server packages; bundled media tools run under x64 emulation.
+- Reworked desktop worker cleanup and added repeated startup/update/job cleanup tests.
+- Restored Windows installation ACLs after updates, including upgrades from 1.3.5.
+- Safe no-overwrite final saves without hard links; preflight output support and preserve completed work after save failures.
 
-- Web interface/server mode: select server-side files and conversion options, run conversions entirely on the server, and manage the queue, progress and logs from a browser without keeping the Mac app open.
+Validation before release:
+
+- Native Windows x64/ARM64 and Linux builds, conversions, access checks and updater tests must pass CI. Mac builds and source tests are checked locally.
+- Verify the final-save change on the actual SMB share; local no-overwrite/recovery tests cover the implementation, but SMB server capabilities vary.
+- The exact cause of the original Mac crash remains unconfirmed; the new worker lifecycle removes the competing Qt deletions seen in the report.

@@ -24,6 +24,28 @@ with tempfile.TemporaryDirectory() as temp:
             with urlopen(req) as r:cookie=r.headers['Set-Cookie'].split(';')[0]
             with urlopen(Request(base+'/api/state',headers={'Cookie':cookie})) as r:assert json.load(r)['jobs']==[]
             with urlopen(base+'/app.js') as r:assert b'/api/jobs' in r.read()
-            print('Frozen server startup, authentication, queue API and assets passed.')
+            import sys
+            sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+            from tv_converter.core import Tools
+            tools=Tools.discover()
+            source=root/'sample.mkv'
+            subprocess.run([tools.ffmpeg,'-v','error','-f','lavfi','-i','testsrc2=size=64x64:rate=10:duration=2',
+                '-f','lavfi','-i','sine=duration=2','-c:v','mpeg4','-c:a','ac3',str(source)],check=True)
+            def post(path,data):
+                req=Request(base+path,data=json.dumps(data).encode(),headers={'Content-Type':'application/json','Cookie':cookie})
+                with urlopen(req,timeout=30) as r:return json.load(r)
+            media=post('/api/scan',{'path':str(root)})['files'][0]
+            audio=[t['index'] for t in media['tracks'] if t['kind']=='audio']
+            media.update(audio=audio,subtitles=[],default_audio=audio[0],default_subtitle=None)
+            post('/api/jobs',{'files':[media],'output':str(root/'output')})
+            deadline=time.monotonic()+30
+            while True:
+                with urlopen(Request(base+'/api/state',headers={'Cookie':cookie})) as r:job=json.load(r)['jobs'][0]
+                if job['state'] in ('complete','failed'):break
+                if time.monotonic()>deadline:raise RuntimeError('Conversion timed out')
+                time.sleep(.1)
+            assert job['state']=='complete',job
+            assert (root/'output/sample.mkv').is_file()
+            print('Frozen server authentication, assets, scan, queue and real conversion passed.')
         finally:
             process.terminate();process.wait(timeout=15)

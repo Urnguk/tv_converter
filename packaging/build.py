@@ -68,7 +68,7 @@ args += ['--add-data',str(version_file)+os.pathsep+'.']
 args += [str(ROOT/('server_main.py' if a.server else 'main.py'))]
 os.environ.setdefault('PYINSTALLER_CONFIG_DIR',str(a.work.resolve()/'pyinstaller-config'))
 subprocess.run(args,cwd=ROOT,check=True)
-if sys.platform!='darwin':
+if sys.platform!='darwin' and not a.server:
     folder=a.dist.resolve()/NAME
     shutil.copy2(ROOT/'packaging/tv_converter.png',folder/'tv_converter.png')
     if os.name=='nt':

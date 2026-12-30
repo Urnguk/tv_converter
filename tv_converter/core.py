@@ -677,6 +677,12 @@ def conversion_workspace(parent):
     folder = Path(tempfile.mkdtemp(prefix='.tv_converter_', dir=parent))
     preserve = False
     try:
+        if os.name == 'nt':
+            # TemporaryDirectory's private ACL must not leak onto published media.
+            result = subprocess.run(['icacls.exe', str(folder), '/reset', '/Q'],
+                capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            if result.returncode:
+                raise ConversionError('Cannot inherit output-folder permissions for temporary files.')
         yield folder
     except PreservedOutput:
         preserve = True

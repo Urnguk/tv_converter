@@ -53,3 +53,13 @@ Reports contain the failing step, error and any captured startup output. Remove 
 On Windows, make a new shortcut to `TVConverter.exe` from the 1.3.5 package. For an existing shortcut, open **Properties → Change Icon** and select `tv_converter.ico` in the app folder.
 
 On Linux, run `./install-desktop.sh` in the extracted folder. This adds an app-menu entry with the icon; keep the folder where it is, or run the script again after moving it. The executable itself may still show a generic file-manager icon.
+
+## SMB output fails at the final step
+
+In 1.3.5, publication used a hard link, which some SMB shares reject with **Operation not supported / Errno 45**. That version can remove the temporary converted file after the error, even though conversion itself finished.
+
+1.3.6 uses a no-overwrite rename and checks output support before converting. A completed file is preserved with a recovery path if final publication later fails (for example, if the connection drops). If your share does not support a safe rename either, use a local output folder and copy the result back, or run the server version directly on the storage machine.
+
+## Server cannot see a folder
+
+All paths must be under the configured `--root` directories. Use paths local to the server rather than paths on your Mac. A Windows task/service may not see drive letters mapped in another login session; use an accessible local path or UNC share and an account with permission. See [SERVER.md](SERVER.md).

@@ -1,3 +1,4 @@
+import unittest
 import json
 from unittest import TestCase
 from unittest.mock import patch, MagicMock
@@ -65,3 +66,12 @@ class UpdateTests(TestCase):
     def test_no_release_is_not_an_error(self,open_url):
         open_url.side_effect=HTTPError(API_URL,404,'Not found',{},None)
         self.assertIsNone(check_for_update('1.3'))
+
+
+class ArmAndServerUpdateTests(unittest.TestCase):
+    def test_native_arm_and_server_assets_are_distinct(self):
+        from tv_converter.updates import select_update
+        names=['tv_converter_1.3.6_windows-arm64.zip','tv_converter_server_1.3.6_windows-arm64.zip']
+        release={'tag_name':'v1.3.6','assets':[{'name':n,'browser_download_url':'https://github.com/Urnguk/tv_converter/releases/download/v1.3.6/'+n,'size':123,'digest':'sha256:'+'a'*64} for n in names]}
+        self.assertEqual(select_update(release,'1.3.5','Windows','ARM64').asset_name,names[0])
+        self.assertEqual(select_update(release,'1.3.5','Windows','ARM64',profile='server').asset_name,names[1])

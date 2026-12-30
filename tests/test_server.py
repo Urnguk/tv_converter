@@ -89,3 +89,14 @@ class ServerTests(unittest.TestCase):
     def test_second_server_cannot_share_queue(self):
         with self.assertRaisesRegex(ValueError,'Another server'):
             s.Queue(self.root/'state',[self.media],Tools('ffmpeg','ffprobe','mkvmerge'),start=False)
+
+    def test_update_check_uses_server_packages(self):
+        from tv_converter.updates import Update
+        self.login()
+        with patch('tv_converter.updates.check_for_update',return_value=Update('1.4','https://github.com/release','server.zip',12,'a'*64)) as check:
+            status,body=self.request('/api/update-check',{})
+        self.assertEqual(status,200,body)
+        check.assert_called_once_with(s.__version__,profile='server')
+        self.assertEqual(json.loads(body)['update']['asset_name'],'server.zip')
+        self.assertFalse(json.loads(body)['installable'])
+        self.assertEqual(self.request('/api/update-install',{})[0],400)

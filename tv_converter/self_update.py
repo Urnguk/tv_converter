@@ -393,6 +393,12 @@ def report_ready(plan_path):
     path = Path(plan_path).resolve();plan = json.loads(path.read_text())
     if plan['version'] != __version__ or Path(plan['install']).resolve() != app_root():
         raise ConversionError('The installed app does not match the expected update.')
+    if path.parent.parent != app_root().parent or not path.parent.name.startswith('.TVConverter-update-'):
+        raise ConversionError('Invalid update confirmation location.')
+    # Older updaters copy their own helper. Repair access here as well so upgrades
+    # from 1.3.5 receive the fix before their helper deletes the backup.
+    if is_windows() and (path.parent/'backup').exists():
+        restore_install_access(app_root(), path.parent/'backup')
     (path.parent/'ready.json').write_text(json.dumps({'nonce':plan['nonce'],'version':__version__}))
 
 

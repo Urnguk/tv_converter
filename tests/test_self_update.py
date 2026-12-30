@@ -19,6 +19,7 @@ class SelfUpdateTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name).resolve()
         logs=patch.object(d,'log_candidates',side_effect=lambda install=None:iter([self.root/'logs']))
         logs.start();self.addCleanup(logs.stop)
+        access=patch.object(u,'restore_install_access');access.start();self.addCleanup(access.stop)
 
     def tearDown(self):
         self.temp.cleanup()

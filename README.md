@@ -20,6 +20,10 @@ For common problems and workarounds, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md
 
 Python and the media tools are included. macOS/Windows may warn about an unknown developer.
 
+## Server / web interface
+
+The separate server download runs conversions entirely on your server, with a browser interface similar to qBittorrent. Your Mac can be closed once jobs are queued. See [SERVER.md](SERVER.md) for Windows/Linux setup, passwords and updates. Desktop and server packages share the same version number and GitHub release.
+
 ## Use
 
 1. Pick a folder with MKV or AVI files. Subfolders aren't scanned.

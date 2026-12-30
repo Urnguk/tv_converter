@@ -87,3 +87,30 @@ def run_elevated(executable, arguments, *, wait=False, owner=None):
                     raise ConversionError(f'The administrator process exited with code {code.value}.')
         finally:
             kernel.CloseHandle(info.hProcess)
+
+
+def restore_install_access(install, backup):
+    if not is_windows():
+        return
+    from ctypes import wintypes as w
+    api = ctypes.WinDLL('advapi32', use_last_error=True)
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    api.GetNamedSecurityInfoW.argtypes = [w.LPWSTR, w.DWORD, w.DWORD, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    api.SetNamedSecurityInfoW.argtypes = [w.LPWSTR, w.DWORD, w.DWORD, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+    code = api.GetNamedSecurityInfoW(str(backup), 1, 4, None, None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
+    if code: raise ctypes.WinError(code)
+    try:
+        code = api.SetNamedSecurityInfoW(str(install), 1, 4 | 0x80000000, None, None, dacl, None)
+        if code: raise ctypes.WinError(code)
+    finally:
+        kernel.LocalFree(descriptor)
+    children = list(Path(install).iterdir())
+    for child in children:
+        result = subprocess.run(['icacls.exe', str(child), '/reset', '/T', '/C', '/Q'],
+            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        if result.returncode:
+            raise ConversionError('Could not restore access to the updated files: '+result.stdout.decode(errors='replace'))

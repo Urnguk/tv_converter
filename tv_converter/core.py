@@ -1,6 +1,7 @@
 """Platform-independent conversion, selection and process control."""
 from __future__ import annotations
 import collections
+from contextlib import contextmanager
 import dataclasses
 import json
 import os
@@ -667,6 +668,55 @@ def verify_output(plan, output, tools, runner, original_identification):
             'audio_tracks':len(raw_audio),'subtitle_tracks':len(sub_numbers)}
 
 
+class PreservedOutput(ConversionError):
+    """A verified output needs manual recovery; leave its staging folder intact."""
+
+
+@contextmanager
+def conversion_workspace(parent):
+    folder = Path(tempfile.mkdtemp(prefix='.tv_converter_', dir=parent))
+    preserve = False
+    try:
+        yield folder
+    except PreservedOutput:
+        preserve = True
+        raise
+    finally:
+        # Preserve completed work on a publication error, including disconnects.
+        if not preserve:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def publish_output(source, target):
+    """Atomic no-replace rename, including filesystems without hard links."""
+    source, target = Path(source), Path(target)
+    if sys.platform == 'darwin':
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename = libc.renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        if rename(os.fsencode(source), os.fsencode(target), 4) != 0:  # RENAME_EXCL
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(target))
+    elif os.name == 'nt':
+        os.rename(source, target)  # Windows rename never replaces an existing target.
+    else:
+        import ctypes, errno
+        libc = ctypes.CDLL(None, use_errno=True)
+        rename = getattr(libc, 'renameat2', None)
+        if rename is not None:
+            rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+            rename.restype = ctypes.c_int
+            if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1) == 0:
+                return
+            code = ctypes.get_errno()
+            if code not in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+                raise OSError(code, os.strerror(code), str(target))
+        os.link(source, target)  # Safe fallback on older local filesystems.
+        source.unlink()
+
+
 def convert(plan, tools, runner, progress=lambda fraction, text: None):
     runner.check()
     plan.audio_options.validate()
@@ -684,9 +734,16 @@ def convert(plan, tools, runner, progress=lambda fraction, text: None):
     if shutil.disk_usage(plan.output.parent).free < needed:
         raise ConversionError(f'Not enough temporary disk space; need about {needed/1e9:.1f} GB free.')
     source_id = identify(plan.media.path, tools, runner)
-    with tempfile.TemporaryDirectory(prefix='.tv_converter_', dir=plan.output.parent) as scratch:
+    with conversion_workspace(plan.output.parent) as scratch:
         scratch = Path(scratch)
         intermediate, final = scratch/'audio.mka', scratch/'ready.mkv'
+        check_source, check_target = scratch/'publish-test', scratch/'publish-test-done'
+        check_source.write_bytes(b'')
+        try:
+            publish_output(check_source, check_target)
+            check_target.unlink()
+        except OSError as exc:
+            raise ConversionError(f'This output folder cannot safely publish files: {exc}. No conversion was started.') from exc
         def encode_line(line):
             if line.startswith('out_time_us='):
                 try:
@@ -712,11 +769,19 @@ def convert(plan, tools, runner, progress=lambda fraction, text: None):
         runner.check()
         # Atomic no-clobber publication on the same volume. No output placeholder on cancellation.
         try:
-            os.link(final,plan.output)
+            publish_output(final,plan.output)
         except FileExistsError as exc:
-            raise ConversionError(f'{plan.output.name} appeared during conversion; not overwritten.') from exc
+            raise PreservedOutput(f'{plan.output.name} appeared during conversion; not overwritten. '
+                                  f'Completed file preserved at {final}') from exc
         except OSError as exc:
-            raise ConversionError('Could not safely publish to this filesystem. Choose a local output folder '
-                                  f'and copy finished files to your TV drive. ({exc})') from exc
+            # Preserve verified work if publication is unsupported or the share disconnects.
+            recovery = plan.output.parent / ('.tv_converter_recovery_' + __import__('uuid').uuid4().hex)
+            try:
+                scratch.rename(recovery)
+                location = recovery/'ready.mkv'
+            except OSError:
+                location = final
+            raise PreservedOutput(f'Could not publish the completed file: {exc}. '
+                                  f'Recovery file (if the storage remains available): {location}') from exc
         progress(1,'Complete')
         return report

@@ -11,6 +11,7 @@ import time
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
+if '--server' in sys.argv:sys._tv_server=True
 from tv_converter.self_update import APP_NAME, executable_in, make_plan
 from tv_converter.windows_update import is_admin, run_elevated
 
@@ -19,8 +20,8 @@ def fail(message):
     print('::error::'+annotation,flush=True)
     raise SystemExit(message)
 
-p=argparse.ArgumentParser();p.add_argument('--dist',type=Path,required=True);a=p.parse_args()
-source=a.dist/(APP_NAME+'.app' if sys.platform=='darwin' else APP_NAME)
+p=argparse.ArgumentParser();p.add_argument('--server',action='store_true');p.add_argument('--dist',type=Path,required=True);a=p.parse_args()
+source=a.dist/(APP_NAME+'.app' if sys.platform=='darwin' and not a.server else APP_NAME)
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
     base=Path(temp).resolve()
     install=base/source.name

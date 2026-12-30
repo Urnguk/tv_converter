@@ -179,16 +179,11 @@ class MainWindow(QMainWindow):
             return
         self.update_silent = silent
         self.update_button.setEnabled(False)
-        self.update_thread = QThread(self)
         self.update_worker = Worker(lambda cancel, emit:check_for_update(__version__), threading.Event())
-        self.update_worker.moveToThread(self.update_thread)
-        self.update_thread.started.connect(self.update_worker.run)
-        self.update_worker.result.connect(self.update_result)
-        self.update_worker.error.connect(self.update_error)
-        self.update_worker.finished.connect(self.update_thread.quit)
-        self.update_worker.finished.connect(self.update_worker.deleteLater)
-        self.update_thread.finished.connect(self.update_finished)
-        self.update_thread.finished.connect(self.update_thread.deleteLater)
+        self.update_thread = threading.Thread(target=self.update_worker.run, daemon=True)
+        self.update_worker.result.connect(self.update_result, Qt.ConnectionType.QueuedConnection)
+        self.update_worker.error.connect(self.update_error, Qt.ConnectionType.QueuedConnection)
+        self.update_worker.finished.connect(self.update_finished, Qt.ConnectionType.QueuedConnection)
         self.update_thread.start()
 
     @Slot(object)
@@ -326,6 +321,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def update_finished(self):
         self.update_thread = None
+        self.update_worker.deleteLater()
         self.update_worker = None
         self.update_button.setEnabled(True)
         if self.closing:
@@ -557,15 +553,12 @@ class MainWindow(QMainWindow):
         self.controls.setEnabled(False); self.start.setEnabled(False); self.cancel.setEnabled(True)
         self.queue.setEnabled(False); self.select_all.setEnabled(False); self.clear_all.setEnabled(False)
         self.progress.setValue(0)
-        self.thread=QThread(self)
-        self.worker=Worker(fn,self.cancel_event); self.worker.moveToThread(self.thread)
-        self.thread.started.connect(self.worker.run)
-        self.worker.progress.connect(self.on_progress)
-        self.worker.result.connect(self.job_result); self.worker.error.connect(self.on_error)
-        self.worker.finished.connect(self.thread.quit)
-        self.worker.finished.connect(self.worker.deleteLater)
-        self.thread.finished.connect(self.job_finished)
-        self.thread.finished.connect(self.thread.deleteLater)
+        self.worker=Worker(fn,self.cancel_event)
+        self.thread=threading.Thread(target=self.worker.run, daemon=True)
+        self.worker.progress.connect(self.on_progress, Qt.ConnectionType.QueuedConnection)
+        self.worker.result.connect(self.job_result, Qt.ConnectionType.QueuedConnection)
+        self.worker.error.connect(self.on_error, Qt.ConnectionType.QueuedConnection)
+        self.worker.finished.connect(self.job_finished, Qt.ConnectionType.QueuedConnection)
         self.thread.start()
 
     @Slot(object)
@@ -586,6 +579,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def job_finished(self):
+        self.worker.deleteLater()
         self.thread=None; self.worker=None
         self.job_done=None
         self.controls.setEnabled(True); self.cancel.setEnabled(False)

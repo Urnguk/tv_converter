@@ -24,6 +24,8 @@ jobs:
             platform: macos-arm64
           - runner: macos-26-intel
             platform: macos-x86_64
+          - runner: windows-11-arm
+            platform: windows-arm64
           - runner: windows-latest
             platform: windows-x86_64
           - runner: ubuntu-22.04
@@ -76,9 +78,13 @@ jobs:
           fi
           echo "Media tools from the tested v1.3 Intel Mac package; SHA-256 verified." > vendor/licenses/tool-build.txt
       - name: Install Windows media tools
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && runner.arch == 'X64'
         shell: pwsh
         run: ./packaging/stage_windows_tools.ps1 -Destination vendor
+      - name: Install Windows ARM media tools
+        if: runner.os == 'Windows' && runner.arch == 'ARM64'
+        shell: pwsh
+        run: ./packaging/stage_windows_arm_tools.ps1 -Destination vendor
       - name: Install Linux media tools and Qt dependencies
         if: runner.os == 'Linux'
         run: |
@@ -92,6 +98,9 @@ jobs:
           done
       - name: Test real AVI and MKV conversions
         run: python -m unittest discover -s tests -v
+      - name: Test Windows installation permissions
+        if: runner.os == 'Windows'
+        run: python packaging/test_windows_access.py
       - name: Test selection controls with platform styles
         run: python packaging/test_selection_styles.py
       - name: Build Mac app
@@ -131,6 +140,18 @@ jobs:
         run: python packaging/test_updater.py --dist dist
       - name: Package native app
         run: python packaging/package_release.py --dist dist --output release-assets --platform ${{ matrix.platform }}
+      - name: Build headless server
+        if: runner.os != 'macOS'
+        run: python packaging/build.py --server --tools vendor --dist server-dist --work server-build
+      - name: Test packaged server
+        if: runner.os != 'macOS'
+        run: python packaging/test_server.py --dist server-dist
+      - name: Test server replacement and restart
+        if: runner.os != 'macOS'
+        run: python packaging/test_updater.py --server --dist server-dist
+      - name: Package server
+        if: runner.os != 'macOS'
+        run: python packaging/package_release.py --server --dist server-dist --output release-assets --platform ${{ matrix.platform }}
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.platform }}

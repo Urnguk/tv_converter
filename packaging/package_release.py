@@ -14,18 +14,21 @@ from tv_converter import __version__
 p = argparse.ArgumentParser()
 p.add_argument('--dist', type=Path, required=True)
 p.add_argument('--output', type=Path, default=ROOT/'release-assets')
-p.add_argument('--platform', choices=['macos-arm64','macos-x86_64','windows-x86_64','linux-x86_64'], required=True)
+p.add_argument('--platform', choices=['macos-arm64','macos-x86_64','windows-x86_64','windows-arm64','linux-x86_64'], required=True)
+p.add_argument('--server',action='store_true')
 a = p.parse_args()
 a.output.mkdir(parents=True, exist_ok=True)
-name = 'TVConverter'
+name = 'TVConverterServer' if a.server else 'TVConverter'
 extension = '.tar.gz' if a.platform.startswith('linux') else '.zip'
-archive = a.output/f'tv_converter_{__version__}_{a.platform}{extension}'
-if a.platform.startswith('macos'):
+profile='server_' if a.server else ''
+archive = a.output/f'tv_converter_{profile}{__version__}_{a.platform}{extension}'
+if a.platform.startswith('macos') and not a.server:
     subprocess.run(['ditto','-c','-k','--sequesterRsrc','--keepParent',
                     str(a.dist/(name+'.app')),str(archive)], check=True)
 else:
     folder = a.dist/name
     shutil.copy2(ROOT/'README.md',folder/'README.md')
+    shutil.copy2(ROOT/'SERVER.md',folder/'SERVER.md')
     if (ROOT/'CHANGELOG.md').is_file():
         shutil.copy2(ROOT/'CHANGELOG.md',folder/'CHANGELOG.md')
     if (ROOT/'TROUBLESHOOTING.md').is_file():

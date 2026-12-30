@@ -10,8 +10,8 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tv_converter import __version__
-NAME='TVConverter'
 parser=argparse.ArgumentParser()
+parser.add_argument('--server', action='store_true', help='Build the console server package')
 parser.add_argument('--macos-min-version',default='26.0',help='Minimum macOS supported by the bundled media tools')
 parser.add_argument('--tools',type=Path,help='Directory containing private ffmpeg, ffprobe, mkvmerge and dependencies')
 parser.add_argument('--ffmpeg',type=Path)
@@ -20,8 +20,9 @@ parser.add_argument('--mkvmerge',type=Path)
 parser.add_argument('--dist',type=Path,default=ROOT.parent/'releases')
 parser.add_argument('--work',type=Path,default=ROOT/'build')
 a=parser.parse_args()
+NAME='TVConverterServer' if a.server else 'TVConverter'
 a.work.mkdir(parents=True,exist_ok=True)
-args=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--windowed','--name',NAME,
+args=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--console' if a.server else '--windowed','--name',NAME,
       '--distpath',str(a.dist.resolve()),'--workpath',str(a.work.resolve()/'cache'),
       '--specpath',str(a.work.resolve()),'--paths',str(ROOT),
       '--osx-bundle-identifier','local.tvconverter.desktop']
@@ -29,6 +30,9 @@ if os.name=='nt':
     args+=['--version-file',str(ROOT/'packaging'/'version_windows.txt')]
 if sys.platform=='darwin':
     args+=['--target-architecture','arm64' if os.uname().machine=='arm64' else 'x86_64']
+if a.server:
+    marker=a.work.resolve()/'server-mode';marker.write_text('server')
+    args+=['--add-data',str(marker)+os.pathsep+'.','--add-data',str(ROOT/'tv_converter/web')+os.pathsep+'tv_converter/web', '--exclude-module','PySide6', '--exclude-module','shiboken6']
 icon=ROOT/'packaging'/'tv_converter.icns'
 if sys.platform=='darwin' and icon.exists():args+=['--icon',str(icon)]
 if os.name=='nt':args+=['--icon',str(ROOT/'packaging/tv_converter.ico')]
@@ -61,7 +65,7 @@ for name in ('ffmpeg','ffprobe','mkvmerge'):
 version_file = a.work.resolve()/'BUILD_INFO.txt'
 version_file.write_text('\n'.join(version_info),encoding='utf-8')
 args += ['--add-data',str(version_file)+os.pathsep+'.']
-args += [str(ROOT/'main.py')]
+args += [str(ROOT/('server_main.py' if a.server else 'main.py'))]
 os.environ.setdefault('PYINSTALLER_CONFIG_DIR',str(a.work.resolve()/'pyinstaller-config'))
 subprocess.run(args,cwd=ROOT,check=True)
 if sys.platform!='darwin':
@@ -73,7 +77,7 @@ if sys.platform!='darwin':
         launcher=folder/'install-desktop.sh'
         shutil.copy2(ROOT/'packaging/install-desktop.sh',launcher)
         launcher.chmod(0o755)
-if sys.platform=='darwin':
+if sys.platform=='darwin' and not a.server:
     bundle=a.dist.resolve()/f'{NAME}.app'
     info=bundle/'Contents'/'Info.plist'
     metadata=plistlib.loads(info.read_bytes())

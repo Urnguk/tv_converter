@@ -25,16 +25,16 @@ from . import __version__
 from .updates import version_number
 from .core import Cancelled, ConversionError
 from .update_diagnostics import save_report, new_log_path, error_text
-from .windows_update import is_windows
+from .windows_update import is_windows, restore_install_access
 
-APP_NAME = 'TVConverter'
+APP_NAME = 'TVConverterServer' if getattr(sys, '_tv_server', False) else 'TVConverter'
 MAX_ARCHIVE = 2 * 1024**3
 MAX_UNPACKED = 4 * 1024**3
 
 
 def app_root(executable=None):
     p = Path(executable or sys.executable).resolve()
-    if sys.platform == 'darwin':
+    if sys.platform == 'darwin' and APP_NAME != 'TVConverterServer':
         root = p.parents[2]
         if root.name != APP_NAME + '.app':
             raise ConversionError('Automatic updates require the installed TVConverter.app bundle.')
@@ -47,7 +47,7 @@ def app_root(executable=None):
 
 def executable_in(root):
     root = Path(root)
-    if sys.platform == 'darwin':
+    if sys.platform == 'darwin' and APP_NAME != 'TVConverterServer':
         return root/'Contents/MacOS'/APP_NAME
     return root/(APP_NAME + ('.exe' if os.name == 'nt' else ''))
 
@@ -126,6 +126,16 @@ def _safe_link(destination, target, link):
     target.symlink_to(link)
 
 
+def restart_arguments():
+    if '--root' not in sys.argv:return []
+    values=iter(sys.argv[1:]);result=[]
+    for value in values:
+        if value in ('--updated-from','--update-failed'):
+            next(values,None)
+        else:result.append(value)
+    return result
+
+
 def make_plan(install, new_root, workspace, *, self_test=False):
     install, new_root, workspace = map(lambda p:Path(p).resolve(), (install,new_root,workspace))
     if not new_root.is_relative_to(workspace) or workspace.parent != install.parent:
@@ -135,6 +145,7 @@ def make_plan(install, new_root, workspace, *, self_test=False):
     plan = {'install':str(install), 'new_root':str(new_root), 'workspace':str(workspace),
             'parent_pid':os.getpid(), 'version':__version__ if self_test else None,
             'from_version':__version__, 'steps':['package prepared'],
+            'restart_args': restart_arguments(),
             'nonce':secrets.token_hex(24), 'self_test':self_test, 'state':'prepared'}
     path = workspace/'plan.json'
     path.write_text(json.dumps(plan), encoding='utf-8')
@@ -323,6 +334,7 @@ def _apply_update(plan_path):
         _retry_replace(install, backup)
         _checkpoint(path, plan, 'installing the new app')
         _retry_replace(new_root, install)
+        restore_install_access(install, backup)
         if is_windows() and (backup/'logs/updates').is_dir():
             try:
                 shutil.copytree(backup/'logs/updates', install/'logs/updates', dirs_exist_ok=True)
@@ -330,7 +342,7 @@ def _apply_update(plan_path):
                 plan['steps'].append('Could not preserve previous update logs: '+str(exc))
         flag = '--self-test-update-health' if plan.get('self_test') else '--updated-from'
         _checkpoint(path, plan, 'starting the updated app')
-        process = _start_app(install, [flag, path], plan)
+        process = _start_app(install, [*plan.get('restart_args', []), flag, path], plan)
         _checkpoint(path, plan, 'waiting for startup confirmation')
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
@@ -373,7 +385,7 @@ def _apply_update(plan_path):
         _checkpoint(path, plan, 'update failed')
         if (not plan.get('self_test') and install.exists()
                 and not _alive(plan['parent_pid'])):
-            _start_app(install, ['--update-failed', path])
+            _start_app(install, [*plan.get('restart_args', []), '--update-failed', path])
         return 1
 
 

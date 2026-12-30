@@ -31,7 +31,7 @@ def version_number(value):
     return parts + (0,) * (3 - len(parts))
 
 
-def select_update(release, current_version, system=None, machine=None):
+def select_update(release, current_version, system=None, machine=None, profile="desktop"):
     if release.get('draft') or release.get('prerelease'):
         return None
     tag = release.get('tag_name', '')
@@ -47,11 +47,13 @@ def select_update(release, current_version, system=None, machine=None):
     if system == 'Darwin':
         suffix = {'arm64':'macos-arm64.zip', 'aarch64':'macos-arm64.zip',
                   'x86_64':'macos-x86_64.zip', 'amd64':'macos-x86_64.zip'}.get(machine)
-    elif system == 'Windows' and machine in ('amd64','x86_64'):
-        suffix = 'windows-x86_64.zip'
+    elif system == 'Windows':
+        suffix = {'amd64':'windows-x86_64.zip','x86_64':'windows-x86_64.zip',
+                  'arm64':'windows-arm64.zip','aarch64':'windows-arm64.zip'}.get(machine)
     elif system == 'Linux' and machine in ('amd64','x86_64'):
         suffix = 'linux-x86_64.tar.gz'
-    expected = f'tv_converter_{version}_{suffix}' if suffix else None
+    prefix = 'tv_converter_server_' if profile == 'server' else 'tv_converter_'
+    expected = f'{prefix}{version}_{suffix}' if suffix else None
     for asset in release.get('assets', []):
         if expected and asset.get('name') == expected:
             url = asset.get('browser_download_url', '')
@@ -65,7 +67,7 @@ def select_update(release, current_version, system=None, machine=None):
     return Update(version, REPOSITORY_URL + '/releases/tag/' + quote(tag, safe=''))
 
 
-def check_for_update(current_version):
+def check_for_update(current_version, profile="desktop"):
     request = Request(API_URL, headers={'Accept':'application/vnd.github+json',
                                       'User-Agent':f'TV-Converter/{current_version}'})
     context = ssl.create_default_context(cafile=certifi.where())
@@ -81,4 +83,4 @@ def check_for_update(current_version):
     release = json.loads(raw)
     if not isinstance(release, dict):
         raise ValueError('GitHub returned an unexpected release response.')
-    return select_update(release, current_version)
+    return select_update(release, current_version, profile=profile)

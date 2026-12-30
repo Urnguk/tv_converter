@@ -1,5 +1,13 @@
 # Changes
 
+## 1.3.6 — unreleased
+
+- Added a server package with a browser queue, track selection, logs and updates.
+- Added Windows ARM64 builds (media tools use x64 emulation).
+- Changed desktop worker cleanup to address intermittent startup crashes.
+- Restored installation permissions after Windows updates.
+- Added safe no-overwrite renames for SMB output and recovery files after final-save failures.
+
 ## 1.3.5 — 16 December 2026
 
 - Fixed Windows updates from protected or locked folders, with an admin prompt when needed.

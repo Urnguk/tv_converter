@@ -10,6 +10,8 @@ It also removes subtitle seek entries, which helped with slow seeking on my TV. 
 
 Packages for Mac, Windows and Linux are in [Releases](https://github.com/Urnguk/tv_converter/releases/latest).
 
+Choose a desktop download, or a filename containing `server` for the web interface. They are separate packages; you only need the one you plan to run.
+
 Version changes are in [CHANGELOG.md](CHANGELOG.md).
 
 For common problems and workarounds, see [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

@@ -1,6 +1,6 @@
 # Changes
 
-## 1.3.6 — unreleased
+## 1.3.6 — 30 December 2026
 
 - Added a server package with a browser queue, track selection, logs and updates.
 - Added Windows ARM64 builds (media tools use x64 emulation).

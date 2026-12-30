@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,(Path(__file__).parent/'web'/name).read_bytes(),{'/':'text/html; charset=utf-8','/app.js':'text/javascript; charset=utf-8','/style.css':'text/css'}[path])
         if not self.authenticated():return self.send(401,{'error':'Sign in first.'})
         try:
-            if path=='/api/state':return self.send(200,{'version':__version__,'paused':self.server.queue.paused,'jobs':self.server.queue.jobs(),'updating':self.server.updating})
+            if path=='/api/state':return self.send(200,{'version':__version__,'paused':self.server.queue.paused,'jobs':self.server.queue.jobs(),'updating':self.server.updating,'update_error':self.server.update_error})
             query=parse_qs(urlsplit(self.path).query)
             if path=='/api/browse':return self.send(200,self.server.queue.browse(query.get('path',[None])[0]))
             if path=='/api/log':return self.send(200,{'text':self.server.queue.log(query.get('id',[''])[0])})
@@ -285,7 +285,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self,address,queue,password,hosts=()):
         super().__init__(address,Handler)
         self.queue=queue;self.password=password;self.sessions={};self.attempts={};self.sessions_lock=threading.Lock()
-        self.update_lock=threading.Lock();self.updating=False;self.pending_install=None
+        self.update_lock=threading.Lock();self.updating=False;self.pending_install=None;self.update_error=None
         self.hosts={'localhost'} | {h.casefold() for h in hosts}
 
 
@@ -324,7 +324,8 @@ def main(argv=None):
             timer=threading.Timer(10,cleanup_update,args=(a.updated_from,));timer.daemon=True;timer.start()
         if a.update_failed:
             report=json.loads(Path(a.update_failed).read_text())
-            print('Previous update failed:', report.get('error'), 'Log:', report.get('report'),flush=True)
+            server.update_error='Previous update failed: '+str(report.get('error'))+'\nLog: '+str(report.get('report'))
+            print(server.update_error,flush=True)
         try:server.serve_forever()
         except KeyboardInterrupt:pass
         finally:server.server_close()

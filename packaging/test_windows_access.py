@@ -21,7 +21,9 @@ $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]
     ForEach-Object { '{0}|{1}|{2}' -f $_.IdentityReference.Value, [int]$_.FileSystemRights, [int]$_.AccessControlType }
 """
     for path in [new,child]:
-        result=subprocess.run(['powershell','-NoProfile','-NonInteractive','-Command',script],env=dict(os.environ,TV_ACL_TEST_PATH=str(path)),capture_output=True,text=True)
+        # CI itself runs in PowerShell 7. Launch that same version; legacy
+        # Windows PowerShell inherits incompatible module paths from it.
+        result=subprocess.run(['pwsh','-NoProfile','-NonInteractive','-Command',script],env=dict(os.environ,TV_ACL_TEST_PATH=str(path)),capture_output=True,text=True)
         assert result.returncode == 0, f'{path}: {result.stdout}\n{result.stderr}'
         rules=[line.strip().split('|') for line in result.stdout.splitlines() if line.strip()]
         read_execute=0x200A9

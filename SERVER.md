@@ -23,7 +23,7 @@ The process must stay running; closing its console stops the server. To start it
 ./TVConverterServer --host 0.0.0.0 --root /srv/media
 ```
 
-On Mac, state is in `~/Library/Application Support/TVConverter/server`. On Linux, state, logs and the password file default to `${XDG_STATE_HOME:-~/.local/state}/tv_converter/server`. Use a systemd user service or another process manager to keep the same command running after login. `--state /path/to/state` changes the state directory on any platform. Keep it outside the application folder so updates preserve your queue and password.
+On Mac, state is in `~/Library/Application Support/TVConverter/server`. On Linux, state, logs and the password file default to `${XDG_STATE_HOME:-~/.local/state}/tv_converter/server`. Use a systemd user service or another process manager to keep the same command running after login. `--state /path/to/state` changes the state directory on any platform. Keep state, passwords and media outside the application folder so updates preserve them; packaged servers reject paths inside their installation folder.
 
 ## Using it
 

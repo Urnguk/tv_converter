@@ -28,6 +28,7 @@ def state_directory():
 class Queue:
     def __init__(self, state, roots, tools, *, start=True):
         self.state=Path(state);self.state.mkdir(mode=0o700,parents=True,exist_ok=True)
+        self.install=Path(sys.executable).resolve().parent if getattr(sys,'frozen',False) else None
         self.roots=[Path(p).expanduser().resolve(strict=True) for p in roots]
         if not self.roots or any(not p.is_dir() for p in self.roots):raise ValueError('Choose existing media roots.')
         self.instance_file=(self.state/'server.lock').open('a+b')
@@ -57,6 +58,8 @@ class Queue:
 
     def path(self, value, *, directory=False):
         p=Path(value).expanduser().resolve()
+        if self.install is not None and (p==self.install or p.is_relative_to(self.install)):
+            raise PermissionError('Keep media files outside the application folder so updates cannot remove them.')
         if not any(p==root or p.is_relative_to(root) for root in self.roots):raise PermissionError('Path is outside the configured media roots.')
         if directory and not p.is_dir():raise ValueError('Folder does not exist.')
         return p
@@ -296,6 +299,12 @@ def main(argv=None):
     p.add_argument('--updated-from',help=argparse.SUPPRESS)
     p.add_argument('--update-failed',help=argparse.SUPPRESS)
     a=p.parse_args(argv)
+    if getattr(sys,'frozen',False):
+        install=Path(sys.executable).resolve().parent
+        for location in [a.state, *([a.password_file] if a.password_file else [])]:
+            location=location.expanduser().resolve()
+            if location==install or location.is_relative_to(install):
+                raise SystemExit('Keep server state/password files outside the application folder to preserve them during updates.')
     a.state.mkdir(mode=0o700,parents=True,exist_ok=True)
     password_file=a.password_file or a.state/'password.txt'
     if not password_file.exists():

@@ -100,3 +100,10 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.loads(body)['update']['asset_name'],'server.zip')
         self.assertFalse(json.loads(body)['installable'])
         self.assertEqual(self.request('/api/update-install',{})[0],400)
+
+    def test_media_in_installation_folder_is_rejected(self):
+        self.q.install=self.media/'application'
+        self.q.install.mkdir()
+        with self.assertRaisesRegex(PermissionError,'outside the application'):
+            self.q.path(self.q.install/'film.mkv')
+        self.assertEqual(self.q.browse(str(self.media))['directories'],[])

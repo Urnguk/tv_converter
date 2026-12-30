@@ -15,6 +15,7 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-22.04
+    timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
       BUILD_RUN: ${{ inputs.run_id }}
@@ -25,12 +26,19 @@ jobs:
       - name: Verify the tested source
         run: |
           python3 - <<'PY'
-          import json, os, subprocess
+          import json, os, subprocess, time
           run = os.environ['BUILD_RUN']
           assert run.isdecimal(), 'Run ID must be numeric'
           repo = os.environ['GITHUB_REPOSITORY']
-          info = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/actions/runs/{run}']))
+          deadline=time.monotonic()+3600
+          while True:
+              info=json.loads(subprocess.check_output(['gh','api',f'repos/{repo}/actions/runs/{run}']))
+              if info['status']=='completed':break
+              assert time.monotonic()<deadline, 'Timed out waiting for the native builds'
+              print(f'Waiting for native build run {run}: {info["status"]}',flush=True)
+              time.sleep(20)
           assert info['status'] == 'completed' and info['conclusion'] == 'success', 'Build must pass all jobs'
+          assert info['head_repository']['full_name']==repo and info['event'] in ('push','workflow_dispatch'), 'Only trusted repository builds can be published'
           assert info['path'] == '.github/workflows/release.yml' and info['head_branch'] == 'main', 'Use a main-branch Test and build run'
           changed = subprocess.check_output(['git', 'diff', '--name-only', info['head_sha'], 'HEAD'], text=True).splitlines()
           allowed = {'README.md', 'CHANGELOG.md', 'TODO.md', '.github/workflows/publish.yml'}

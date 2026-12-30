@@ -6,7 +6,7 @@ Implemented:
 - Windows ARM64 application/server packages; bundled media tools run under x64 emulation.
 - Reworked desktop worker cleanup and added repeated startup/update/job cleanup tests.
 - Restored Windows installation ACLs after updates, including upgrades from 1.3.5.
-- Safe no-overwrite final saves without hard links; preflight output support and preserve completed work after save failures.
+- Safe no-overwrite rename/copy final saves without hard links; preflight output support and preserve completed work after save failures.
 
 Validation before release:
 

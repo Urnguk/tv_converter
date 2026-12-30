@@ -742,8 +742,13 @@ def main():
         QTimer.singleShot(500, lambda:window.show_saved_update_error(failed_plan))
     if '--updated-from' in sys.argv:
         plan_path = sys.argv[sys.argv.index('--updated-from')+1]
-        QTimer.singleShot(1000, lambda:report_ready(plan_path))
-        QTimer.singleShot(10000, lambda:cleanup_update(plan_path))
+        def confirm_startup():
+            if window.update_thread is not None:
+                QTimer.singleShot(100, confirm_startup)
+                return
+            report_ready(plan_path)
+            QTimer.singleShot(10000, lambda:cleanup_update(plan_path))
+        QTimer.singleShot(2500, confirm_startup)
     if '--resume-update' in sys.argv:
         if not is_windows() or not is_admin():
             window.show_update_error('Administrator permission was not granted. The update was not installed.')

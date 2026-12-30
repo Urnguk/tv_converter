@@ -1,6 +1,8 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import errno
 from tv_converter.core import publish_output, conversion_workspace, PreservedOutput
 
 class PublishTests(unittest.TestCase):
@@ -21,3 +23,23 @@ class PublishTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 with conversion_workspace(temp) as abandoned:raise ValueError('failed encode')
             self.assertFalse(abandoned.exists())
+
+    def test_smb_fallback_copies_exclusively(self):
+        with tempfile.TemporaryDirectory() as temp:
+            d=Path(temp);source=d/'ready';source.write_bytes(b'verified'*10000);target=d/'film.mkv'
+            with patch('tv_converter.core._rename_noreplace',side_effect=OSError(errno.ENOTSUP,'unsupported')):
+                publish_output(source,target)
+                self.assertEqual(target.read_bytes(),b'verified'*10000)
+                source.write_bytes(b'other')
+                with self.assertRaises(FileExistsError):publish_output(source,target)
+                self.assertEqual(target.read_bytes(),b'verified'*10000)
+
+    def test_smb_copy_cancellation_keeps_verified_file(self):
+        from tv_converter.core import Runner,Cancelled
+        import threading
+        with tempfile.TemporaryDirectory() as temp:
+            source=Path(temp)/'ready';source.write_bytes(b'verified output');target=Path(temp)/'film.mkv'
+            event=threading.Event();event.set()
+            with patch('tv_converter.core._rename_noreplace',side_effect=OSError(errno.ENOTSUP,'unsupported')):
+                with self.assertRaises(Cancelled):publish_output(source,target,Runner(event))
+            self.assertEqual(source.read_bytes(),b'verified output')

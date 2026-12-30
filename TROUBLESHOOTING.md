@@ -58,7 +58,7 @@ On Linux, run `./install-desktop.sh` in the extracted folder. This adds an app-m
 
 In 1.3.5, publication used a hard link, which some SMB shares reject with **Operation not supported / Errno 45**. That version can remove the temporary converted file after the error, even though conversion itself finished.
 
-1.3.6 uses a no-overwrite rename and checks output support before converting. A completed file is preserved with a recovery path if final publication later fails (for example, if the connection drops). If your share does not support a safe rename either, use a local output folder and copy the result back, or run the server version directly on the storage machine.
+1.3.6 uses a no-overwrite rename when supported, or an exclusive-create copy when the filesystem rejects it, and checks output support before converting. On the copy fallback, the final filename is visible while copying: wait for **Complete** before using it. A failed/cancelled copy can leave a partial destination that needs manual inspection; the verified source is preserved. A completed file is preserved with a recovery path if final publication later fails (for example, if the connection drops). If the share rejects exclusive creation/copy too, use a local output folder and copy the result back, or run the server version directly on the storage machine. To recover completed work, open the recovery folder shown in the error and copy/rename `ready.mkv` after restoring the connection.
 
 ## Server cannot see a folder
 

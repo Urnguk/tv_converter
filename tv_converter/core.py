@@ -693,7 +693,7 @@ def conversion_workspace(parent):
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def publish_output(source, target):
+def _rename_noreplace(source, target):
     """Atomic no-replace rename, including filesystems without hard links."""
     source, target = Path(source), Path(target)
     if sys.platform == 'darwin':
@@ -723,6 +723,54 @@ def publish_output(source, target):
         source.unlink()
 
 
+class PreservedCancellation(PreservedOutput, Cancelled):
+    pass
+
+
+def publish_output(source, target, runner=None, progress=lambda f: None):
+    """Prefer atomic publication; SMB fallback exclusively creates a new output."""
+    import errno
+    source, target = Path(source), Path(target)
+    try:
+        _rename_noreplace(source, target)
+        return False
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS, errno.EINVAL):
+            raise
+    # No check-then-overwriting rename: CREATE_NEW/O_EXCL protects other writers.
+    # On this fallback the name is visible during copying. Keep the verified source
+    # on any error/cancellation; never delete a possibly externally-replaced target.
+    import hashlib
+    digest = hashlib.sha256(); total = max(1, source.stat().st_size); copied = 0
+    with source.open('rb') as original:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                while chunk := original.read(4 * 1024**2):
+                    if runner:runner.check()
+                    output.write(chunk);digest.update(chunk);copied += len(chunk)
+                    progress(.5 * copied / total)
+                output.flush()
+                try:os.fsync(output.fileno())
+                except OSError as exc:
+                    if exc.errno not in (errno.ENOTSUP, errno.EINVAL):raise
+            if target.stat().st_size != source.stat().st_size:
+                raise OSError('Published copy has an unexpected size.')
+            actual = hashlib.sha256(); checked = 0
+            with target.open('rb') as result:
+                while chunk := result.read(4 * 1024**2):
+                    if runner:runner.check()
+                    actual.update(chunk);checked += len(chunk);progress(.5 + .5 * checked / total)
+            if actual.digest() != digest.digest():
+                raise OSError('Published copy did not match the verified source.')
+        except Exception as exc:
+            kind = PreservedCancellation if isinstance(exc, Cancelled) else PreservedOutput
+            raise kind(f'Final copy did not finish: {exc}. Verified file preserved at {source}. '
+                       f'A partial destination may exist at {target}; inspect it before retrying.') from exc
+    source.unlink()
+    return True
+
+
 def convert(plan, tools, runner, progress=lambda fraction, text: None):
     runner.check()
     plan.audio_options.validate()
@@ -732,7 +780,7 @@ def convert(plan, tools, runner, progress=lambda fraction, text: None):
     plan.output.parent.mkdir(parents=True, exist_ok=True)
     if plan.output.exists():
         raise ConversionError(f'{plan.output.name} already exists; not overwritten.')
-    # One finished file plus the audio-only intermediate and conservative headroom.
+    # Room for the verified file plus a publication copy, audio and headroom.
     # Copy can retain high-bitrate lossless audio, so use source size as its bound.
     audio_bytes = (plan.media.size if plan.audio_options.codec == 'copy' else
                    int(plan.media.duration * plan.audio_options.bitrate / 8 * len(plan.selection.audio)))
@@ -746,8 +794,10 @@ def convert(plan, tools, runner, progress=lambda fraction, text: None):
         check_source, check_target = scratch/'publish-test', scratch/'publish-test-done'
         check_source.write_bytes(b'')
         try:
-            publish_output(check_source, check_target)
+            copying = publish_output(check_source, check_target)
             check_target.unlink()
+            if copying and shutil.disk_usage(plan.output.parent).free < needed + plan.media.size:
+                raise ConversionError('Not enough free space for the verified file and publication copy on this filesystem.')
         except OSError as exc:
             raise ConversionError(f'This output folder cannot safely publish files: {exc}. No conversion was started.') from exc
         def encode_line(line):
@@ -773,9 +823,9 @@ def convert(plan, tools, runner, progress=lambda fraction, text: None):
         progress(.96,'Checking tracks, attachments and seek index')
         report = verify_output(plan,final,tools,runner,source_id)
         runner.check()
-        # Atomic no-clobber publication on the same volume. No output placeholder on cancellation.
+        # Atomic no-clobber publication where available; exclusive copy on SMB/exFAT.
         try:
-            publish_output(final,plan.output)
+            publish_output(final,plan.output,runner,lambda f: progress(.97+.02*f,'Publishing and verifying output copy'))
         except FileExistsError as exc:
             raise PreservedOutput(f'{plan.output.name} appeared during conversion; not overwritten. '
                                   f'Completed file preserved at {final}') from exc

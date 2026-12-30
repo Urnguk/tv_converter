@@ -32,6 +32,16 @@ MAX_ARCHIVE = 2 * 1024**3
 MAX_UNPACKED = 4 * 1024**3
 
 
+def write_json(path,value):
+    path=Path(path)
+    with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=path.parent,delete=False) as out:
+        temporary=Path(out.name)
+        try:out.write(json.dumps(value));out.flush();temporary.chmod(0o600)
+        except BaseException:temporary.unlink(missing_ok=True);raise
+    try:_retry_replace(temporary,path)
+    finally:temporary.unlink(missing_ok=True)
+
+
 def app_root(executable=None):
     p = Path(executable or sys.executable).resolve()
     if sys.platform == 'darwin':
@@ -159,7 +169,7 @@ def make_plan(install, new_root, workspace, *, self_test=False):
             'restart_args': restart_arguments(),
             'nonce':secrets.token_hex(24), 'self_test':self_test, 'state':'prepared'}
     path = workspace/'plan.json'
-    path.write_text(json.dumps(plan), encoding='utf-8')
+    write_json(path,plan)
     path.chmod(0o600)
     return path
 
@@ -225,7 +235,7 @@ def _prepare_update(update, cancel, progress):
             raise ConversionError('The update does not contain the expected application.')
         plan_path = make_plan(install, new_root, workspace)
         plan = json.loads(plan_path.read_text());plan['version'] = update.version
-        plan_path.write_text(json.dumps(plan), encoding='utf-8')
+        write_json(plan_path,plan)
         if cancel.is_set():
             raise Cancelled('Update cancelled. The installed app was not changed.')
         progress(1, 'Ready to install and restart')
@@ -308,9 +318,7 @@ def apply_update(plan_path):
 
 def _checkpoint(path, plan, step):
     plan.setdefault('steps', []).append(step)
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps(plan), encoding='utf-8')
-    os.replace(temporary, path)
+    write_json(path,plan)
 
 
 def _start_app(install, args, plan=None):
@@ -362,7 +370,8 @@ def _apply_update(plan_path):
         while time.monotonic() < deadline:
             ack = workspace/'ready.json'
             if ack.is_file():
-                data = json.loads(ack.read_text())
+                try:data=json.loads(ack.read_text())
+                except (OSError,ValueError):data=None  # An older app may still be writing its acknowledgment.
                 if data == {'nonce':plan['nonce'], 'version':plan['version']}:
                     if plan.get('self_test') or process.poll() is None:
                         shutil.rmtree(backup, ignore_errors=True)
@@ -413,7 +422,7 @@ def report_ready(plan_path):
     # from 1.3.5 receive the fix before their helper deletes the backup.
     if is_windows() and (path.parent/'backup').exists():
         restore_install_access(app_root(), path.parent/'backup')
-    (path.parent/'ready.json').write_text(json.dumps({'nonce':plan['nonce'],'version':__version__}))
+    write_json(path.parent/'ready.json',{'nonce':plan['nonce'],'version':__version__})
 
 
 def cleanup_update(plan_path):

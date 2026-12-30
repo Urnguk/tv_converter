@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 import ipaddress
 import json
 import os
@@ -400,6 +401,11 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads=True
+    def server_bind(self):
+        # HTTPServer's unused reverse-DNS lookup can stall macOS startup.
+        # Host validation uses the explicit IP/name allowlist instead.
+        TCPServer.server_bind(self)
+        self.server_name,self.server_port=self.server_address[:2]
     def __init__(self,address,queue,password,hosts=()):
         super().__init__(address,Handler)
         self.queue=queue;self.password=password;self.sessions={};self.attempts={};self.sessions_lock=threading.Lock()

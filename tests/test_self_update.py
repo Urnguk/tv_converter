@@ -93,6 +93,23 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(Path(launch.call_args.kwargs['cwd']),workspace)
         self.assertFalse(workspace.is_relative_to(install))
 
+    def test_incomplete_legacy_startup_acknowledgment_is_retried(self):
+        install=self.install_tree();workspace=Path(tempfile.mkdtemp(prefix='.TVConverter-update-',dir=self.root))
+        new=workspace/'new'/install.name;shutil.copytree(install,new)
+        path=u.make_plan(install,new,workspace,self_test=True)
+        plan=json.loads(path.read_text());plan['parent_pid']=0;u.write_json(path,plan)
+        timer=None
+        def healthy(*args,**kwargs):
+            nonlocal timer
+            ack=workspace/'ready.json';ack.write_text('')
+            timer=threading.Timer(.05,lambda:u.write_json(ack,{'nonce':plan['nonce'],'version':plan['version']}));timer.start()
+            process=MagicMock();process.poll.return_value=None;return process
+        try:
+            with patch.object(u.subprocess,'Popen',side_effect=healthy):self.assertEqual(u.apply_update(path),0)
+        finally:
+            if timer:timer.join()
+        self.assertEqual(json.loads(path.read_text())['state'],'complete')
+
     def test_windows_update_preserves_local_logs(self):
         install=self.install_tree()
         logs=install/'logs/updates';logs.mkdir(parents=True)

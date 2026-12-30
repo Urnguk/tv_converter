@@ -30,6 +30,11 @@ class ServerTests(unittest.TestCase):
         if cookie:self.cookie=cookie.split(';')[0]
         status=r.status;c.close();return status,body
     def login(self):self.assertEqual(self.request('/api/login',{'password':'correct-password'})[0],200)
+    def test_listening_does_not_depend_on_reverse_dns(self):
+        with patch('socket.getfqdn',side_effect=AssertionError('Reverse lookup must not block startup')):
+            server=s.Server(('127.0.0.1',0),self.q,'correct-password')
+            try:self.assertGreater(server.server_port,0);self.assertEqual(server.server_name,'127.0.0.1')
+            finally:server.server_close()
     def test_auth_csrf_and_paths(self):
         self.assertEqual(self.request('/api/state')[0],401)
         self.assertEqual(self.request('/api/login',{'password':'wrong'})[0],401)

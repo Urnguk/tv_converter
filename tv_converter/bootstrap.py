@@ -29,21 +29,21 @@ def main(server=False):
         from pathlib import Path
         path=Path(sys.argv[sys.argv.index('--apply-update')+1])
         try:
-            from tv_converter.self_update import apply_update
+            from tv_converter.self_update import apply_update,write_json
             result=apply_update(path)
         except Exception as exc:
             from tv_converter.update_diagnostics import save_report
             plan=json.loads(path.read_text());plan.update(state='failed',error=repr(exc))
             plan['report'] = save_report(plan.get('install'), stage='starting update helper', error=exc, plan=plan)
-            path.write_text(json.dumps(plan));result=1
+            write_json(path,plan);result=1
         raise SystemExit(result)
     if '--self-test-update-parent' in sys.argv:
         import json, os
         from pathlib import Path
-        from tv_converter.self_update import spawn_helper
+        from tv_converter.self_update import spawn_helper,write_json
         path=Path(sys.argv[sys.argv.index('--self-test-update-parent')+1])
         plan=json.loads(path.read_text());plan['parent_pid']=os.getpid()
-        path.write_text(json.dumps(plan))
+        write_json(path,plan)
         spawn_helper(path)
         raise SystemExit(0)
     
